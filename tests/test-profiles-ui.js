@@ -16,7 +16,7 @@ class Element {
   set textContent(value) { this._text = String(value); this.children = []; }
   get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
   append(...nodes) { nodes.forEach(node => { node.parent = this; this.children.push(node); }); }
-  replaceChildren(...nodes) { this.children.forEach(node => { node.parent = null; }); this.children = []; this.append(...nodes); }
+  replaceChildren(...nodes) { this.children.forEach(node => { node.parent = null; }); this.textContent = ''; this.append(...nodes); }
   remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
   get isConnected() { return this === root || !!(this.parent && this.parent.isConnected); }
   setAttribute(key, value) { this.attributes[key] = value; }
@@ -64,7 +64,8 @@ function boot(snapshot = initial, localStorage, view) {
   if (view) root.setAttribute('data-view', view);
   const seed = new Element('script'); seed.textContent = JSON.stringify(snapshot);
   context = {
-    document: { getElementById: id => id === 'vpn-app' ? root : seed, createElement: tag => new Element(tag) },
+    document: { getElementById: id => id === 'vpn-app' ? root : seed, createElement: tag => new Element(tag),
+      createElementNS: (_, tag) => new Element(tag) },
     window: { localStorage, location: { pathname: '/cgi-bin/router-control' }, confirm: () => confirmAnswer,
       addEventListener: (name, callback) => { if (name === 'beforeunload') unload = callback; } },
     URLSearchParams, URL, AbortController,
@@ -158,7 +159,15 @@ async function testFailuresAndDiscard() {
 async function testConnectionAndSearch() {
   const fixture = JSON.parse(JSON.stringify(initial));
   fixture.nodes.find(node => node.tag === 'extra').selectable = true;
-  boot(fixture); openDetails(disclosure('Подбор узла профиля «Work»'));
+  boot(fixture);
+  // Все основные действия доступны в одной группе, а иконки не меняют текст кнопок.
+  const tiles = named('Проверить подключение').parent;
+  assert.deepEqual(buttons(tiles).map(node => node.textContent),
+    ['Проверить подключение', 'Автовыбор узла', 'Применить профиль', 'Выключить VPN']);
+  const icons = tiles.querySelectorAll('svg');
+  assert.equal(icons.length, 4);
+  assert.ok(icons.every(icon => icon.attributes['aria-hidden'] === 'true'));
+  openDetails(disclosure('Подбор узла профиля «Work»'));
   assert.deepEqual(nodeCards().map(card => card.attributes['data-editor-id']), ['a', 'b', 'extra']);
   assert.equal(root.querySelectorAll('img').length, 0);
   const card = openDetails(nodeCard('extra'));

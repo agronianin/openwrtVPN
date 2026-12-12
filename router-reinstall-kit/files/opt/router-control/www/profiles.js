@@ -461,18 +461,54 @@
   }
   function availabilityLevel(check) { return check.ok ? 'good' : check.passed ? 'warn' : 'bad'; }
   function latencyLevel(ms) { return ms <= 300 ? 'good' : ms <= 1000 ? 'warn' : 'bad'; }
+  /*
+   * Icons from Lucide (https://lucide.dev/), ISC License.
+   * Copyright (c) 2026 Lucide Icons and Contributors
+   *
+   * Permission to use, copy, modify, and/or distribute this software for any
+   * purpose with or without fee is hereby granted, provided that the above
+   * copyright notice and this permission notice appear in all copies.
+   *
+   * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+   * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+   * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+   * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+   * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+   * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+   * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+   */
+  var connectionIcons = {
+    check: 'M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2',
+    find: 'M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 12h10',
+    apply: 'M10 5H3 M12 19H3 M14 3v4 M16 17v4 M21 12h-9 M21 19h-5 M21 5h-7 M8 10v4 M8 12H3',
+    power: 'M12 22v-5 M15 8V2 M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z M9 8V2'
+  };
+  function connectionTile(kind, control) {
+    var ns = 'http://www.w3.org/2000/svg', icon = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.setAttribute('focusable', 'false');
+    path.setAttribute('d', connectionIcons[kind]);
+    icon.append(path);
+    control.classList.add('vp-tile-' + kind);
+    var label = el('span', control.textContent);
+    control.replaceChildren(icon, label);
+    return label;
+  }
   function vpn() {
     var area = section(overview ? 'VPN' : 'Статус');
+    area.classList.add('vp-connection');
     var current = snapshot.data.profiles.find(function (profile) { return profile.id === snapshot.active; });
     var serviceStatus = el('p', '', 'vp-status'); area.append(serviceStatus);
     var legacy = snapshot.running && !current;
     if (legacy) area.append(el('p', 'Старое подключение: выберите профиль', 'vp-warning'));
     var profileName = el('p'); area.append(profileName);
-    var runtime = el('div'), lastCheck = el('div', undefined, 'vp-last-check'); var summary = el('div', undefined, overview ? 'vp-overview-grid' : undefined);
-    summary.append(runtime, lastCheck); area.append(summary);
-    var jobStatus = result(area), progress = el('progress'), connectionMessage = result(area);
-    progress.setAttribute('aria-label', 'Ход проверки подключения'); area.append(progress);
-    var target = result(area);
+    var runtime = el('div'), lastCheck = el('div', undefined, 'vp-last-check');
+    if (overview) {
+      var summary = el('div', undefined, 'vp-overview-grid');
+      summary.append(runtime, lastCheck); area.append(summary);
+    } else area.append(runtime);
+    var actions = el('div', undefined, 'vp-connection-actions'), applyProfile;
     if (!overview) {
       var profiles = snapshot.data.profiles.map(function (profile) { return [profile.id, profile.name]; });
       if (!current) profiles.unshift(['', 'Выберите профиль']);
@@ -480,7 +516,7 @@
       var chooser = connectionControl(field(area, 'Профиль', select(profiles, selectedProfile, async function (id) {
         if (!id || !await request('vpn_profiles_activate', id, target)) chooser.value = selectedProfile;
       })));
-      var reapply = button(
+      applyProfile = button(
         'Применить профиль',
         function () {
           if (chooser.value && window.confirm('Применить сохранённые настройки профиля? VPN может кратко прерваться; ручная фиксация узла сбросится.')) {
@@ -490,10 +526,10 @@
         'Повторно собирает выбранный профиль из сохранённых подписок и правил и применяет его. Возможен краткий разрыв соединений. ' +
           'Подписки не скачивает; ручная фиксация узла сбрасывается.'
       );
-      area.append(connectionControl(reapply, !chooser.value));
+      connectionControl(applyProfile, !chooser.value);
+      connectionTile('apply', applyProfile);
       chooser.title = 'Выбор профиля применяет его сохранённые настройки и может кратко прервать соединения.';
     }
-    var actions = el('div', undefined, 'vp-actions');
     var check = button(
       overview ? 'Проверить текущий узел' : 'Проверить подключение',
       function () { return startConnection('check'); },
@@ -507,17 +543,26 @@
         'Во время поиска VPN не перезапускается. Если кандидата нет, текущий узел сохраняется. ' +
         'Загрузка новых узлов зависит от настроек автовосстановления.'
     );
-    actions.append(check, auto); area.append(actions);
     var power = button('', function () {
       if (snapshot.running) return request('vpn_profiles_activate', 'off', target);
       return request('vpn_profiles_on', undefined, target);
     });
-    area.append(power);
+    connectionTile('check', check);
+    connectionTile('find', auto);
+    var powerLabel = connectionTile('power', power);
+    actions.append(check, auto);
+    if (applyProfile) actions.append(applyProfile);
+    actions.append(power);
+    area.append(actions);
+    var jobStatus = result(area), progress = el('progress'), connectionMessage = result(area);
+    progress.setAttribute('aria-label', 'Ход проверки подключения'); area.append(progress);
+    var target = result(area);
+    if (!overview) area.append(lastCheck);
     drawConnection = function () {
       var connection = snapshot.connection, job = connection && connection.job, latest = connection && connection.lastCheck;
       current = snapshot.data.profiles.find(function (profile) { return profile.id === snapshot.active; });
       profileName.textContent = current ? 'Профиль: ' + current.name : '';
-      profileName.hidden = !current;
+      profileName.hidden = !overview || !current;
       serviceStatus.textContent = snapshot.running ? 'Сервис VPN запущен' : 'VPN выключен';
       serviceStatus.className = 'vp-status ' + (snapshot.running ? 'vp-info' : 'vp-muted');
       var stale = !snapshot.running || !latest || latest.profile !== snapshot.active || !snapshot.effective || latest.node !== snapshot.effective.tag;
@@ -556,7 +601,8 @@
       else if (job && job.kind === 'find') jobStatus.className += ' vp-warning';
       progress.hidden = !job || job.state !== 'running' || !job.total;
       progress.max = job ? job.total || 1 : 1; progress.value = job ? job.done : 0;
-      power.textContent = snapshot.running ? 'Выключить VPN' : 'Включить VPN';
+      powerLabel.textContent = snapshot.running ? 'Выключить VPN' : 'Включить VPN';
+      power.setAttribute('data-connected', String(snapshot.running));
       power.disabled = busy || (!snapshot.running && (connectionWorking() || (snapshot.managed && !current)));
       connectionMessage.textContent = connectionError;
       if (connectionError) connectionMessage.classList.add('vp-error');
