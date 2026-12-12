@@ -3,7 +3,8 @@
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 MAX_BODY=262144
-ASSET_VERSION=$(sha256sum /opt/router-control/www/profiles.js /opt/router-control/www/profiles.css 2>/dev/null | sha256sum | cut -c1-12)
+ASSET_VERSION=$(sha256sum /opt/router-control/www/profiles.js /opt/router-control/www/profiles.css \
+  /opt/router-control/www/vpn.css 2>/dev/null | sha256sum | cut -c1-12)
 MODEM_ENABLED="$(uci -q get openwrtvpn.main.modem_enabled || echo 0)"
 
 html_escape() {
@@ -1343,8 +1344,8 @@ cat <<'EOF'
     details { margin-top: 10px; }
     summary { cursor: pointer; color: var(--blue); font-weight: 750; }
   </style>
-  <link rel="stylesheet" href="/vpn.css">
 EOF
+printf '<link rel="stylesheet" href="/vpn.css?v=%s">\n' "$ASSET_VERSION"
 printf '<link rel="stylesheet" href="/profiles.css?v=%s">\n' "$ASSET_VERSION"
 cat <<'EOF'
 </head>

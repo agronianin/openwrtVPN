@@ -71,12 +71,24 @@
 #vpn-app .vp-checkbox input { appearance: auto; flex: 0 0 20px; width: 20px; height: 20px; margin: 2px 0; }
 #vpn-app .vp-target-row { border-bottom: 1px solid #e1e6ea; padding: 8px 0; }
 #vpn-app .vp-target-row label { font-size: 13px; margin: 4px 0; }
-@media (max-width: 480px) {
+@media (max-width: 600px) {
+  #vpn-app { font-size: 16px; }
   #vpn-app .vp-recovery-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  #vpn-app .vp-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #vpn-app input:not([type=checkbox]), #vpn-app select, #vpn-app textarea { font-size: 16px; }
+  #vpn-app .vp-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  #vpn-app input:not([type=checkbox]), #vpn-app select, #vpn-app textarea { min-height: 48px; font-size: 16px; }
+  #vpn-app textarea { min-height: 150px; }
   #vpn-app .vp-save { align-items: stretch; flex-direction: column; }
-  #vpn-app .vp-nav button { padding: 8px; }
+  #vpn-app .vp-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #vpn-app button { min-height: 52px; }
+  #vpn-app .vp-nav button { padding: 8px 4px; font-size: 14px; line-height: 1.25; }
+  #vpn-app .vp-order-row { grid-template-columns: minmax(0, 1fr) 48px 48px; }
+  #vpn-app .vp-order-row button { width: 48px; height: 48px; min-height: 48px; }
+  #vpn-app .vp-checkbox { min-height: 48px; align-items: center; margin: 4px 0; padding-block: 6px; }
+  #vpn-app .vp-tests, #vpn-app .vp-node-body { padding-inline: 10px; }
+  #vpn-app[data-view=overview] .vp-overview-grid > div { padding: 12px; }
+}
+@media (max-width: 420px) {
+  #vpn-app .vp-test-pair { grid-template-columns: minmax(0, 1fr); }
 }
 
 #vpn-app .vp-measurements { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-left: 16px; font-size: 13px; font-weight: 600; }

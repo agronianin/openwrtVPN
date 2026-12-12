@@ -51,16 +51,23 @@ details > summary { min-height: 44px; padding: 11px 0; }
 .table-wrap { max-width: 100%; }
 .empty-state { padding: 16px 0; }
 @media (max-width: 600px) {
+  body { font-size: 16px; }
   header { padding: 12px; }
   main { padding: 8px 12px 24px; }
-  .tabs a { flex: 1; text-align: center; padding: 12px 6px; }
-  .vpn-nav a { font-size: 12px; }
+  .tabs a { display: grid; place-items: center; flex: 1 1 0; min-height: 48px; text-align: center; padding: 8px 6px; }
+  .vpn-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; }
+  .vpn-nav a { display: grid; place-items: center; padding: 8px 4px; font-size: 14px; }
+  .vpn-view, .inline-result { scroll-margin-top: 114px; }
+  button, .tab-vpn .action-card button { min-height: 52px; }
   .tab-vpn .actions, .editor-grid { grid-template-columns: minmax(0, 1fr); }
   .status-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .tab-vpn .item { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 10px; align-items: start; }
   .tab-vpn .item-value { margin: 0; }
   .tab-vpn .result .item { display: block; }
   textarea, input:not([type=hidden]), select { font-size: 16px; }
+  input:not([type=hidden]):not([type=radio]):not([type=checkbox]), select { min-height: 48px; }
+  details > summary { min-height: 48px; }
+  .icon-button { min-width: 48px; width: 48px; height: 48px; min-height: 48px; }
   .editor-card { padding: 12px; }
   .item-value, td, th { overflow-wrap: anywhere; }
 }

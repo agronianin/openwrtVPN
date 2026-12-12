@@ -19,6 +19,10 @@ assert.equal(parse(serialize(model)).groups[1].name, 'added');
 assert.equal(serialize(parse('')), '\n');
 const source = fs.readFileSync(path.join(root, 'cgi-bin/router-control'), 'utf8');
 for (const match of source.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(match[1]);
-assert.ok(source.indexOf('/vpn.css') > source.indexOf('</style>'));
+// Проверяем порядок подключения стилей в HTML, а не пути к файлам в расчёте версии.
+const inlineStylesEnd = source.indexOf('</style>');
+const sharedStyles = source.indexOf('href="/vpn.css?v=%s"');
+const profileStyles = source.indexOf('href="/profiles.css?v=%s"');
+assert.ok(inlineStylesEnd !== -1 && sharedStyles > inlineStylesEnd && profileStyles > sharedStyles);
 assert.ok(source.includes('data-saved-revision'));
 console.log('PASS: editor add/edit/remove/reorder, comments roundtrip, inline JS syntax, responsive stylesheet order');
