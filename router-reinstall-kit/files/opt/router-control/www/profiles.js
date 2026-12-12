@@ -82,6 +82,10 @@
     var node = el('p', '', 'vp-result'); node.setAttribute('role', 'status'); node.setAttribute('aria-live', 'polite');
     parent.append(node); return node;
   }
+  function formActions(parent) {
+    var row = el('div', undefined, 'vp-form-actions');
+    parent.append(row); return row;
+  }
   function fail(target, message) { target.textContent = message; target.classList.add('vp-error'); }
   function connectionWorking() {
     return connectionStarting || connectionSaving || connectionRefreshing ||
@@ -456,8 +460,8 @@
     if (details.open) toggle();
     return details;
   }
-  function compactEditor(parent, name, id, kind, build) {
-    disclosure(parent, name, kind + ':' + id, function (details) { build(editor(details, name)); }, id);
+  function compactEditor(parent, name, id, kind, build, label) {
+    return disclosure(parent, label || name, kind + ':' + id, function (details) { build(editor(details, name)); }, id);
   }
   function availabilityLevel(check) { return check.ok ? 'good' : check.passed ? 'warn' : 'bad'; }
   function latencyLevel(ms) { return ms <= 300 ? 'good' : ms <= 1000 ? 'warn' : 'bad'; }
@@ -503,31 +507,36 @@
     var legacy = snapshot.running && !current;
     if (legacy) area.append(el('p', 'Старое подключение: выберите профиль', 'vp-warning'));
     var profileName = el('p'); area.append(profileName);
-    var runtime = el('div'), lastCheck = el('div', undefined, 'vp-last-check');
+    var runtime = el('div', undefined, 'vp-runtime'), lastCheck = el('div', undefined, 'vp-last-check'), controls = area;
     if (overview) {
       var summary = el('div', undefined, 'vp-overview-grid');
       summary.append(runtime, lastCheck); area.append(summary);
-    } else area.append(runtime);
-    var actions = el('div', undefined, 'vp-connection-actions'), applyProfile;
+    } else {
+      var layout = el('div', undefined, 'vp-connection-layout');
+      controls = el('div', undefined, 'vp-connection-main'); controls.append(runtime);
+      layout.append(controls, lastCheck); area.append(layout);
+    }
+    var actions = el('div', undefined, 'vp-connection-actions'), editProfile;
     if (!overview) {
       var profiles = snapshot.data.profiles.map(function (profile) { return [profile.id, profile.name]; });
       if (!current) profiles.unshift(['', 'Выберите профиль']);
       var selectedProfile = current ? current.id : '';
-      var chooser = connectionControl(field(area, 'Профиль', select(profiles, selectedProfile, async function (id) {
+      var chooser = connectionControl(field(controls, 'Профиль VPN', select(profiles, selectedProfile, async function (id) {
         if (!id || !await request('vpn_profiles_activate', id, target)) chooser.value = selectedProfile;
       })));
-      applyProfile = button(
-        'Применить профиль',
+      editProfile = button(
+        'Настроить профиль',
         function () {
-          if (chooser.value && window.confirm('Применить сохранённые настройки профиля? VPN может кратко прерваться; ручная фиксация узла сбросится.')) {
-            request('vpn_profiles_activate', chooser.value, target);
-          }
+          if (!current) return;
+          expanded.add('profile:' + current.id); view = 'Profiles'; render();
+          var card = Array.from(panel.querySelectorAll('details')).find(function (item) {
+            return item.getAttribute('data-editor-id') === current.id;
+          });
+          if (card) card.querySelector('summary').focus();
         },
-        'Повторно собирает выбранный профиль из сохранённых подписок и правил и применяет его. Возможен краткий разрыв соединений. ' +
-          'Подписки не скачивает; ручная фиксация узла сбрасывается.'
+        'Открывает редактор выбранного профиля. Подключение не меняется.'
       );
-      connectionControl(applyProfile, !chooser.value);
-      connectionTile('apply', applyProfile);
+      connectionTile('apply', editProfile);
       chooser.title = 'Выбор профиля применяет его сохранённые настройки и может кратко прервать соединения.';
     }
     var check = button(
@@ -551,20 +560,19 @@
     connectionTile('find', auto);
     var powerLabel = connectionTile('power', power);
     actions.append(check, auto);
-    if (applyProfile) actions.append(applyProfile);
+    if (editProfile) actions.append(editProfile);
     actions.append(power);
-    area.append(actions);
-    var jobStatus = result(area), progress = el('progress'), connectionMessage = result(area);
-    progress.setAttribute('aria-label', 'Ход проверки подключения'); area.append(progress);
-    var target = result(area);
-    if (!overview) area.append(lastCheck);
+    controls.append(actions);
+    var jobStatus = result(controls), progress = el('progress'), connectionMessage = result(controls);
+    progress.setAttribute('aria-label', 'Ход проверки подключения'); controls.append(progress);
+    var target = result(controls);
     drawConnection = function () {
       var connection = snapshot.connection, job = connection && connection.job, latest = connection && connection.lastCheck;
       current = snapshot.data.profiles.find(function (profile) { return profile.id === snapshot.active; });
       profileName.textContent = current ? 'Профиль: ' + current.name : '';
       profileName.hidden = !overview || !current;
       serviceStatus.textContent = snapshot.running ? 'Сервис VPN запущен' : 'VPN выключен';
-      serviceStatus.className = 'vp-status ' + (snapshot.running ? 'vp-info' : 'vp-muted');
+      serviceStatus.className = 'vp-status vp-service ' + (snapshot.running ? 'vp-metric-good' : 'vp-muted');
       var stale = !snapshot.running || !latest || latest.profile !== snapshot.active || !snapshot.effective || latest.node !== snapshot.effective.tag;
       var healthColor = stale ? 'vp-muted' : 'vp-metric-' + availabilityLevel(latest);
       runtime.replaceChildren(); lastCheck.replaceChildren();
@@ -572,16 +580,20 @@
         var effective = snapshot.effective, delay = effective.delay_ms === undefined ? effective.delay : effective.delay_ms;
         var health = !snapshot.running ? 'VPN выключен' : stale ? 'Доступность не проверена' :
           latest.ok ? 'Доступен' : latest.passed ? 'Нестабильно' : 'Недоступен';
-        runtime.append(el('p', 'Текущий узел: ' + displayName(effective) + (effective.type ? ' · ' + effective.type : '') +
-          ' · ' + health, 'vp-status ' + healthColor));
-        if (delay !== undefined && delay !== null) runtime.append(el('p', 'Задержка: ' + delay + ' мс', snapshot.running ? 'vp-metric-' + latencyLevel(delay) : 'vp-muted'));
+        runtime.append(el('p', 'Текущий узел', 'vp-label'), el('p', displayName(effective), 'vp-status vp-node-title'));
+        var metrics = el('div', undefined, 'vp-connection-metrics');
+        if (effective.type) metrics.append(el('span', effective.type, 'vp-muted'));
+        metrics.append(el('span', health, healthColor));
+        if (delay !== undefined && delay !== null) metrics.append(el('span', 'Задержка: ' + delay + ' мс', snapshot.running ? 'vp-metric-' + latencyLevel(delay) : 'vp-muted'));
+        runtime.append(metrics);
       }
       runtime.append(el('p', 'Автовосстановление ' + (connection && connection.settings.enabled ? 'включено' : 'выключено'), connection && connection.settings.enabled ? 'vp-info' : 'vp-muted'));
-      if (!latest) lastCheck.append(el('p', 'Последняя проверка: ещё не выполнялась', 'vp-muted'));
+      lastCheck.append(el('h3', 'Последняя проверка'));
+      if (!latest) lastCheck.append(el('p', 'Ещё не выполнялась', 'vp-muted'));
       else {
-        lastCheck.append(el('p', 'Последняя проверка: ' + new Date(latest.time * 1000).toLocaleString()));
         lastCheck.append(el('p', (latest.ok ? 'HTTPS доступен' : latest.passed ? 'Нестабильно' : 'HTTPS недоступен') + ' · ' + latest.passed + '/' + latest.attempts +
           (latest.latency_ms === null ? '' : ' · ' + latest.latency_ms + ' мс') + (latest.http_code ? ' · HTTP ' + latest.http_code : ''), healthColor));
+        lastCheck.append(el('p', new Date(latest.time * 1000).toLocaleString(), 'vp-muted'));
         if (stale) {
           var previousProfile = snapshot.data.profiles.find(function (item) { return item.id === latest.profile; });
           lastCheck.append(el('p', 'Проверялся узел: ' + displayName({ tag: latest.node }) + (previousProfile ? ' · ' + previousProfile.name : '')));
@@ -604,6 +616,7 @@
       powerLabel.textContent = snapshot.running ? 'Выключить VPN' : 'Включить VPN';
       power.setAttribute('data-connected', String(snapshot.running));
       power.disabled = busy || (!snapshot.running && (connectionWorking() || (snapshot.managed && !current)));
+      if (editProfile) editProfile.disabled = busy || !current;
       connectionMessage.textContent = connectionError;
       if (connectionError) connectionMessage.classList.add('vp-error');
       check.disabled = auto.disabled = busy || connectionWorking() || probing() || !snapshot.running || !current;
@@ -678,7 +691,7 @@
   }
   function profiles() {
     var area = section('Профили');
-    area.append(button('Добавить профиль', function () {
+    formActions(area).append(button('Добавить профиль', function () {
       var id = nextId('profile', data.profiles); expanded.add('profile:' + id);
       data.profiles.push({
         id: id, name: 'Новый профиль', subscriptions: [], nodes: [], rules: [], final: 'direct', preference: 'any'
@@ -686,6 +699,7 @@
       render();
     }));
     data.profiles.forEach(function (profile) {
+      var isSelected = profile.id === snapshot.active;
       compactEditor(area, profile.name, profile.id, 'profile', function (group) {
       field(group, 'Название профиля', input(profile.name, function (value) { profile.name = value; }));
       disclosure(group, 'Группы и узлы', 'profile-groups:' + profile.id, function (details) {
@@ -707,18 +721,28 @@
       disclosure(group, 'Правила', 'profile-rules:' + profile.id, function (details) {
         ordered(details, 'Правила по приоритету', profile.rules, snapshot.rules.map(function (item) { return [item.id, item.name || item.id]; }));
       });
-      field(group, 'Остальной трафик', select([['direct', 'Напрямую'], ['vpn-out', 'Через VPN']], profile.final, function (value) {
+      var fields = el('div', undefined, 'vp-field-grid');
+      group.append(fields);
+      field(fields, 'Остальной трафик', select([['direct', 'Напрямую'], ['vpn-out', 'Через VPN']], profile.final, function (value) {
         profile.final = value; changed();
       }));
-      field(group, 'Предпочтение страны', select([['ru', 'Россия'], ['non-ru', 'Не Россия'], ['any', 'Любая']], profile.preference, function (value) {
+      field(fields, 'Предпочтение страны', select([['ru', 'Россия'], ['non-ru', 'Не Россия'], ['any', 'Любая']], profile.preference, function (value) {
         profile.preference = value; changed();
       }));
-      var output = result(group);
-      group.append(command('Сохранить профиль', function () { return saveEntity('profiles', profile, output); }),
-        command('Удалить профиль', function () {
-          if (window.confirm('Удалить профиль «' + profile.name + '»?')) return saveEntity('profiles', profile, output, true);
-        }));
+      var actions = formActions(group), output = result(group);
+      var save = command('Сохранить профиль', function () { return saveEntity('profiles', profile, output); });
+      save.classList.add('vp-primary'); actions.append(save);
+      if (isSelected) actions.append(command('Применить сохранённые настройки', function () {
+        var question = snapshot.running
+          ? 'Применить сохранённые настройки? Соединение может кратко прерваться; ручной выбор узла сбросится.'
+          : 'Включить VPN с сохранёнными настройками профиля? Ручной выбор узла сбросится.';
+        if (window.confirm(question)) return request('vpn_profiles_activate', profile.id, output);
+      }, 'Загружает сохранённые правила и узлы профиля. Не сохраняет правки и не скачивает подписки.'));
+      var remove = command('Удалить профиль', function () {
+        if (window.confirm('Удалить профиль «' + profile.name + '»?')) return saveEntity('profiles', profile, output, true);
       });
+      remove.classList.add('vp-danger'); actions.append(remove);
+      }, isSelected ? profile.name + (snapshot.running ? ' · Активный' : ' · Выбран') : '');
     });
   }
   function linkKind(value) {
@@ -787,7 +811,7 @@
       status.textContent = (states[job.state] || 'Состояние обновления неизвестно.') + (job.message ? '\n' + job.message : '');
       if (job.state === 'failed') status.classList.add('vp-error');
     }
-    area.append(button('Добавить подписку', function () {
+    formActions(area).append(button('Добавить подписку', function () {
       newSubscription();
     }), command('Обновить все', function () { request('vpn_profiles_update', 'all', target); }));
     data.subscriptions.forEach(function (subscription) {
@@ -810,15 +834,16 @@
       ordered(group, 'Приоритет узлов внутри группы', priority, snapshot.nodes.filter(function (node) {
         return node.subscription === subscription.id;
       }).map(function (node) { return [node.tag, displayName(node)]; }), true, function () { subscription.priority = priority; });
-      var output = result(group);
-      group.append(command(local ? 'Сохранить группу' : 'Сохранить подписку', function () {
+      var actions = formActions(group), output = result(group);
+      var save = command(local ? 'Сохранить группу' : 'Сохранить подписку', function () {
         if (subscription.urls.some(function (url) { return linkKind(url) === 'node'; })) {
           fail(output, 'В зеркалах есть ссылка на узел. Добавьте её в разделе «Узлы».'); return;
         }
         return saveEntity('subscriptions', subscription, output);
-      }));
-      group.append(command('Обновить', function () { request('vpn_profiles_update', subscription.id, output); }));
-      group.append(button('Удалить подписку', function () {
+      });
+      save.classList.add('vp-primary'); actions.append(save);
+      actions.append(command('Обновить подписку', function () { request('vpn_profiles_update', subscription.id, output); }));
+      var remove = command('Удалить подписку', function () {
         var nodeTags = snapshot.nodes.filter(function (node) { return node.subscription === subscription.id; }).map(function (node) { return node.tag; });
         if (data.profiles.some(function (profile) {
           return profile.subscriptions.includes(subscription.id) || profile.nodes.some(function (tag) { return nodeTags.includes(tag); });
@@ -828,7 +853,8 @@
         if (window.confirm('Удалить подписку «' + subscription.name + '»?')) {
           return saveEntity('subscriptions', subscription, output, true);
         }
-      }));
+      });
+      remove.classList.add('vp-danger'); actions.append(remove);
       });
     });
   }
@@ -852,8 +878,8 @@
       var content = field(group, 'Содержимое правила', input(drafts.has(key) ? drafts.get(key) : rule.content, function (value) {
         if (value === rule.content) drafts.delete(key); else drafts.set(key, value);
       }, true));
-      var output = result(group);
-      group.append(command('Сохранить правило', function () {
+      var actions = formActions(group), output = result(group);
+      var save = command('Сохранить правило', function () {
         if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) { fail(output, 'ID: строчные латинские буквы, цифры, дефис и подчеркивание.'); return; }
         if (fresh && snapshot.rules.some(function (item) { return item.id === id; })) { fail(output, 'Такой ID уже существует.'); return; }
         var title = name.value.trim() || id;
@@ -867,14 +893,18 @@
           true,
           fresh ? ['__new_id', '__new_content', nameKey] : [key, nameKey]
         );
-      }));
-      if (!fresh) group.append(command('Удалить правило', function () {
-        var referenced = data.profiles.concat(snapshot.data.profiles).some(function (profile) { return profile.rules.includes(id); });
-        if (referenced) { fail(output, 'Правило используется в профилях. Сначала уберите его из профилей и сохраните.'); return; }
-        if (window.confirm('Удалить правило «' + id + '»?')) {
-          request('vpn_profiles_rule_delete', id, output, { revision: rule.revision }, true, [key, nameKey]);
-        }
-      }));
+      });
+      save.classList.add('vp-primary'); actions.append(save);
+      if (!fresh) {
+        var remove = command('Удалить правило', function () {
+          var referenced = data.profiles.concat(snapshot.data.profiles).some(function (profile) { return profile.rules.includes(id); });
+          if (referenced) { fail(output, 'Правило используется в профилях. Сначала уберите его из профилей и сохраните.'); return; }
+          if (window.confirm('Удалить правило «' + id + '»?')) {
+            request('vpn_profiles_rule_delete', id, output, { revision: rule.revision }, true, [key, nameKey]);
+          }
+        });
+        remove.classList.add('vp-danger'); actions.append(remove);
+      }
     }
     snapshot.rules.forEach(function (rule) { ruleEditor(rule, false); });
     ruleEditor({ id: drafts.get('__new_id') || '', content: '' }, true);
@@ -928,9 +958,11 @@
   }
   function nodeList(area, candidates, profile) {
     var query = '', sourceId = '', page = 0;
-    var search = field(area, 'Поиск узлов', input('', function (value) { query = value.toLocaleLowerCase(); page = 0; draw(); }));
+    var filters = el('div', undefined, 'vp-field-grid');
+    area.append(filters);
+    var search = field(filters, 'Поиск узлов', input('', function (value) { query = value.toLocaleLowerCase(); page = 0; draw(); }));
     search.type = 'search';
-    field(area, 'Группа', select([['', 'Все группы']].concat(data.subscriptions.filter(function (item) {
+    field(filters, 'Группа', select([['', 'Все группы']].concat(data.subscriptions.filter(function (item) {
       return !profile || candidates.some(function (node) { return node.subscription === item.id; });
     }).map(function (item) {
       return [item.id, item.name];
@@ -1202,9 +1234,9 @@
       var link = button(item[1], function () { view = item[0]; render(); }, item[2]);
       if (view === item[0]) link.setAttribute('aria-current', 'page'); nav.append(link);
     });
-    var refresh = command('Обновить', function () { request('vpn_profiles_snapshot', undefined, notice); },
+    var refresh = command('Обновить состояние', function () { request('vpn_profiles_snapshot', undefined, notice); },
       'Перечитывает состояние роутера и фактический выбор sing-box. Не применяет профиль, не тестирует интернет и не перезапускает VPN. Несохранённые правки потребуют подтверждения перед сбросом.');
-    refresh.setAttribute('aria-label', 'Обновить состояние'); nav.append(refresh);
+    refresh.classList.add('vp-refresh'); nav.append(refresh);
     if (!overview) root.append(nav);
     var toolbar = el('div', undefined, 'vp-save');
     saveState = el('span'); toolbar.append(saveState);

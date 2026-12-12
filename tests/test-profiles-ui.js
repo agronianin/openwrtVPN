@@ -109,6 +109,7 @@ function postedData() { return JSON.parse(requests.at(-1).fields.content); }
 function nodeSearch() { return root.querySelectorAll('input').find(node => node.type === 'search'); }
 function nodeCards() { return root.querySelectorAll('details').filter(node => node.classes.has('vp-node')); }
 function nodeCard(tag) { return nodeCards().find(node => node.attributes['data-editor-id'] === tag); }
+function currentNode() { return root.querySelectorAll('p').find(node => node.className === 'vp-status vp-node-title'); }
 
 // Приоритеты не сортируются сами, идентификаторы стабильны, сохранение одного профиля отправляет его правки с исходной ревизией.
 async function testAtomicSaveAndOrdering() {
@@ -163,7 +164,7 @@ async function testConnectionAndSearch() {
   // Все основные действия доступны в одной группе, а иконки не меняют текст кнопок.
   const tiles = named('Проверить подключение').parent;
   assert.deepEqual(buttons(tiles).map(node => node.textContent),
-    ['Проверить подключение', 'Автовыбор узла', 'Применить профиль', 'Выключить VPN']);
+    ['Проверить подключение', 'Автовыбор узла', 'Настроить профиль', 'Выключить VPN']);
   const icons = tiles.querySelectorAll('svg');
   assert.equal(icons.length, 4);
   assert.ok(icons.every(icon => icon.attributes['aria-hidden'] === 'true'));
@@ -369,7 +370,7 @@ async function testEffectiveAndRuleGuard() {
   boot(legacy);
   assert.ok(root.textContent.includes('Сервис VPN запущен')); assert.ok(!root.textContent.includes('VPN работает'));
   assert.ok(root.textContent.includes('Старое подключение: выберите профиль'));
-  assert.ok(root.textContent.includes('Текущий узел: Actual node')); assert.ok(root.textContent.includes('Задержка: 0 мс'));
+  assert.equal(currentNode().textContent, 'Actual node'); assert.ok(root.textContent.includes('Задержка: 0 мс'));
   assert.equal(root.querySelectorAll('select')[0].value, '');
   boot(); await click('Правила'); await edit(editor('05-proxy').querySelectorAll('textarea')[0], 'changed');
   confirmAnswer = false; await click('Сохранить правило', editor('05-proxy')); assert.equal(requests.length, 1);
@@ -446,12 +447,14 @@ async function testLastCheck() {
     latency_ms: 0, http_code: 503, reason: '<img src=x> TLS certificate expired' };
   for (const overrides of [{}, { active: 'other' }, { effective: { tag: 'a' } }, { running: false }]) {
     boot({ ...initial, connection: { ...initial.connection, lastCheck: check }, ...overrides });
-    assert.ok(root.textContent.includes('Последняя проверка:')); assert.ok(root.textContent.includes('Нестабильно · 1/2 · 0 мс · HTTP 503'));
+    assert.ok(root.querySelectorAll('h3').some(node => node.textContent === 'Последняя проверка'));
+    assert.ok(root.textContent.includes('Нестабильно · 1/2 · 0 мс · HTTP 503'));
     assert.ok(root.textContent.includes(check.reason)); assert.equal(root.querySelectorAll('img').length, 0);
     const stale = Object.keys(overrides).length > 0;
     assert.equal(root.textContent.includes('Устарело:'), stale);
-    const current = root.querySelectorAll('p').find(node => node.textContent.startsWith('Текущий узел:'));
-    assert.ok(current.className.includes(stale ? 'vp-muted' : 'vp-metric-warn'));
+    const health = root.querySelectorAll('span').find(node => node.textContent ===
+      (overrides.running === false ? 'VPN выключен' : stale ? 'Доступность не проверена' : 'Нестабильно'));
+    assert.equal(health.className, stale ? 'vp-muted' : 'vp-metric-warn');
     assert.equal(root.querySelectorAll('p').find(node => node.textContent.startsWith('Нестабильно')).className, stale ? 'vp-muted' : 'vp-metric-warn');
     await click('Узлы'); await click('Статус'); assert.ok(root.textContent.includes(check.reason));
   }
@@ -469,7 +472,7 @@ async function testOverview() {
     boot(initial, null, 'overview');
     assert.equal(root.querySelectorAll('nav, select').length, 0);
     assert.ok(root.textContent.includes('Профиль: Work'));
-    assert.ok(root.textContent.includes('Текущий узел: Node B'));
+    assert.equal(currentNode().textContent, 'Node B');
     replies.push(connectionReply('running', { job: {kind} })); await click(label);
     assert.equal(requests[0].fields.arg, kind);
     assert.equal(requests[0].fields.action, 'vpn_profiles_connection_start');
@@ -481,11 +484,45 @@ async function testOverview() {
   assert.ok(named('Подобрать и включить узел').disabled);
 }
 
+// Отдельно проверяем три разных действия: открыть редактор, сохранить правки и применить конфигурацию.
+async function testProfileSwitchAndApply() {
+  const fixture = structuredClone(initial);
+  fixture.data.profiles.push({ ...fixture.data.profiles[0], id: 'travel', name: 'Travel' });
+  boot(fixture);
+  // Плитка открывает именно выбранный профиль и не вызывает даже запрос на чтение.
+  await click('Настроить профиль');
+  assert.equal(requests.length, 0);
+  assert.equal(disclosure('Work · Активный').open, true);
+  assert.ok(!buttons(editor('travel')).some(node => node.textContent === 'Применить сохранённые настройки'));
+  await edit(editor('work').querySelector('input'), 'Renamed');
+  await click('Сохранить профиль');
+  assert.deepEqual(requests.map(item => item.fields.action), ['vpn_profiles_save']);
+  // Отмена не переключает VPN. Подтверждение заново применяет сохранённый профиль.
+  confirmAnswer = false; await click('Применить сохранённые настройки');
+  assert.equal(requests.length, 1);
+  confirmAnswer = true; replies.push({ ok: true, snapshot: fixture });
+  await click('Применить сохранённые настройки');
+  assert.equal(requests[1].fields.action, 'vpn_profiles_activate');
+  assert.equal(requests[1].fields.arg, 'work');
+  // При смене профиля нет второго шага; отклонённое переключение не меняет выбранный пункт.
+  await click('Статус');
+  const choice = root.querySelector('select');
+  replies.push({ ok: false, error: 'Activation failed' });
+  await edit(choice, 'travel', 'change');
+  assert.equal(choice.value, 'work');
+  assert.ok(root.textContent.includes('Activation failed'));
+  replies.push({ ok: true, snapshot: { ...fixture, active: 'travel' } });
+  await edit(choice, 'travel', 'change');
+  assert.equal(requests.at(-1).fields.action, 'vpn_profiles_activate');
+  assert.equal(requests.at(-1).fields.arg, 'travel');
+  assert.equal(root.querySelector('select').value, 'travel');
+}
+
 // Автовыбор — конечное задание: polling показывает прогресс, блокирует конфликтующие команды и один раз читает итоговый снимок.
 async function testSelectionFeedback() {
   boot();
   assert.equal(root.querySelectorAll('nav')[0].children[0].textContent, 'Статус');
-  assert.ok(named('Применить профиль').title.includes('разрыв'));
+  assert.ok(named('Настроить профиль').title.includes('Подключение не меняется'));
   assert.ok(named('Автовыбор узла').title.includes('Разовый поиск'));
   assert.ok(named('Автовыбор узла').title.includes('текущий узел сохраняется'));
   assert.ok(named('Проверить подключение').title.includes('Два HTTPS-запроса'));
@@ -495,7 +532,7 @@ async function testSelectionFeedback() {
   assert.equal(requests[0].fields.action, 'vpn_profiles_connection_start'); assert.equal(requests[0].fields.arg, 'find');
   assert.ok(root.textContent.includes('Проверка кандидатов')); assert.ok(!root.textContent.includes(' · testing'));
   assert.equal(root.attributes['aria-busy'], 'true');
-  for (const name of ['Автовыбор узла', 'Проверить подключение', 'Применить профиль', 'Обновить состояние', 'Сохранить автовосстановление']) {
+  for (const name of ['Автовыбор узла', 'Проверить подключение', 'Обновить состояние', 'Сохранить автовосстановление']) {
     assert.equal(named(name).disabled, true);
   }
   assert.equal(root.querySelectorAll('select')[0].disabled, true);
@@ -507,8 +544,8 @@ async function testSelectionFeedback() {
   const selected = { tag: 'extra', title: 'Extra', latency_ms: 12 };
   replies.push(connectionReply('done', { job: { done: 4, selected } }),
     { ok: true, snapshot: { ...initial, effective: { tag: 'extra', title: 'Extra', delay_ms: 12 } } });
-  await tick(); assert.ok(root.textContent.includes('Завершено · проверено 4/4')); assert.ok(root.textContent.includes('Текущий узел: Extra'));
-  assert.ok(root.textContent.includes('Текущий узел: Extra')); assert.equal(timers.size, 0);
+  await tick(); assert.ok(root.textContent.includes('Завершено · проверено 4/4'));
+  assert.equal(currentNode().textContent, 'Extra'); assert.equal(timers.size, 0);
   assert.equal(requests.filter(request => request.fields.action === 'vpn_profiles_snapshot').length, 1);
   assert.equal(named('Автовыбор узла').disabled, false); assert.equal(root.attributes['aria-busy'], undefined);
   assert.ok(requests.every(request => request.fields.action !== 'vpn_profiles_node'));
@@ -524,14 +561,14 @@ async function testConnectionDraftsAndNoCandidate() {
   await click('Правила'); const textarea = editor('05-proxy').querySelectorAll('textarea')[0];
   replies.push(connectionReply('failed', { job: { error: 'No candidate; current node retained', message: 'Узел не найден' } })); await tick();
   assert.equal(editor('05-proxy').querySelectorAll('textarea')[0], textarea); assert.equal(textarea.value, 'Unsaved rule');
-  await click('Статус'); assert.ok(root.textContent.includes('No candidate')); assert.ok(root.textContent.includes('Текущий узел: Node B'));
+  await click('Статус'); assert.ok(root.textContent.includes('No candidate')); assert.equal(currentNode().textContent, 'Node B');
   assert.equal(named('Автовыбор узла').disabled, false); assert.equal(timers.size, 0);
   assert.equal(requests.length, 2);
   replies.push(connectionReply('done', { job: { id: 'empty-search', message: 'Кандидат не найден; текущий узел сохранён' } }));
   await click('Автовыбор узла'); assert.ok(root.textContent.includes('Кандидат не найден'));
-  assert.ok(root.textContent.includes('Текущий узел: Node B')); assert.ok(!root.textContent.includes('Выбран:'));
+  assert.equal(currentNode().textContent, 'Node B'); assert.ok(!root.textContent.includes('Выбран:'));
   replies.push(connectionReply('done', { job: { id: 'next-job', selected: { tag: 'extra', title: 'Extra', latency_ms: 0 } } }));
-  await click('Автовыбор узла'); assert.ok(root.textContent.includes('Текущий узел: Extra'));
+  await click('Автовыбор узла'); assert.equal(currentNode().textContent, 'Extra');
   await click('Профили'); assert.equal(editor('work').querySelectorAll('input')[0].value, 'Unsaved profile');
   await click('Узлы'); assert.equal(root.querySelectorAll('textarea')[0].value, 'vless://draft@host:443');
   assert.ok(requests.every(request => request.fields.action !== 'vpn_profiles_snapshot'));
@@ -627,21 +664,28 @@ async function testConnectionSnapshotRace() {
 function testMobileLayout() {
   if (!process.env.PROFILES_UI_CHROME) return;
   const { execFileSync } = require('node:child_process');
-  const css = fs.readFileSync(path.join(__dirname, '../router-reinstall-kit/files/opt/router-control/www/profiles.css'), 'utf8');
+  const www = path.join(__dirname, '../router-reinstall-kit/files/opt/router-control/www');
+  const css = ['vpn.css', 'profiles.css'].map(name => fs.readFileSync(path.join(www, name), 'utf8')).join('\n');
+  const baseStyle = fs.readFileSync(path.join(www, 'cgi-bin/router-control'), 'utf8').match(/<style>[\s\S]*?<\/style>/)[0];
   const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'profiles-ui-chrome-'));
   const fixture = JSON.parse(JSON.stringify(initial));
   fixture.connection.lastCheck = { time: 1794770000, profile: 'old-profile', node: 'old-node', ok: false, passed: 0, attempts: 2,
     latency_ms: null, http_code: 503, reason: 'LongErrorWithoutSpaces'.repeat(8) };
   const seed = JSON.stringify(fixture).replace(/</g, '\\u003c');
   const document = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<style>body{margin:8px}' + css + '</style><main id="vpn-app"></main>' +
+    baseStyle + '<style>' + css + '</style><main><div id="vpn-app"></div></main>' +
     '<script id="vpn-profile-data" type="application/json">' + seed + '</script><script>' + source + '</script>';
   try {
-    for (const width of [320, 390, 1200]) {
+    for (const width of [320, 390, 600, 1200]) {
       const shell = '<!doctype html><body style="margin:0"><script>' +
         'const frame=document.createElement("iframe");frame.style="border:0;width:' + width + 'px;height:1800px";' +
         'frame.onload=async()=>{try{const d=frame.contentDocument,w=frame.contentWindow,app=d.getElementById("vpn-app");' +
         'if(!app)throw Error("Missing app");if(w.innerWidth!==' + width + ')throw Error("Wrong viewport");' +
+        'if(parseFloat(w.getComputedStyle(app).fontSize)<' + (width <= 600 ? 18 : 17) + ')throw Error("Body font too small");' +
+        'const tiles=[...app.querySelectorAll(".vp-connection-actions button")];' +
+        'if(tiles.length!==4||new Set(tiles.map(n=>n.getBoundingClientRect().top)).size!==' + (width <= 600 ? 2 : 1) + ')throw Error("Status tiles");' +
+        'const check=app.querySelector(".vp-last-check").getBoundingClientRect(), main=app.querySelector(".vp-connection-main").getBoundingClientRect();' +
+        'if(' + (width >= 860 ? 'check.left<main.right' : 'check.top<main.bottom') + ')throw Error("Last check position");' +
         'for(const view of ["Статус","Профили","Группы узлов","Правила","Узлы"]){' +
         '[...app.querySelectorAll("nav button")].find(b=>b.textContent===view).click();' +
         'if(view==="Узлы" && ![...app.querySelectorAll(".vp-node")].every(n=>!n.open))throw Error("Open node on entry");' +
@@ -662,7 +706,7 @@ function testMobileLayout() {
         '}[...app.querySelectorAll("nav button")].find(b=>b.textContent==="Статус").click();' +
         'app.querySelector("details").open=true;' +
         'const columns=w.getComputedStyle(app.querySelector(".vp-recovery-grid")).gridTemplateColumns.split(" ").length;' +
-        'if(columns!==' + (width < 481 ? 1 : 3) + ')throw Error("Recovery columns");' +
+        'if(columns!==' + (width <= 600 ? 1 : 3) + ')throw Error("Recovery columns");' +
         'document.body.setAttribute("data-layout","pass");' +
         '}catch(e){document.body.setAttribute("data-layout","FAIL: "+e.message);}};' +
         'frame.srcdoc=' + JSON.stringify(document).replace(/</g, '\\u003c') + ';document.body.append(frame);</script>';
@@ -676,7 +720,7 @@ function testMobileLayout() {
       assert.ok(output.includes('data-layout="pass"'), 'Layout ' + width + ': ' + (output.match(/data-layout="([^"]*)"/) || [])[1]);
     }
   } finally { fs.rmSync(profile, { recursive: true, force: true }); }
-  console.log('PASS: Chrome layouts at 320, 390 and 1200 px, including inline probe results and stable node position');
+  console.log('PASS: Chrome layouts at 320, 390, 600 and 1200 px, including inline probe results and stable node position');
 }
 
 // Ответы заданий и виртуальное время позволяют проверить polling без реальной сети и ожидания.
@@ -785,7 +829,7 @@ async function testTargetEditing() {
 (async function () {
   const tests = [testAtomicSaveAndOrdering, testFailuresAndDiscard, testConnectionAndSearch, testSingleNodeProbe, testNodeMeasurements, testCatalogCrud, testNodeNameAndLocalGroup, testRuleActions,
     testLargeCatalog, testEffectiveAndRuleGuard, testImportAndRefresh, testUpdateJob, testLastCheck,
-    testFilteredProbeAndProgress, testProbeErrorsAndSpeed, testTargetEditing, testOverview, testSelectionFeedback,
+    testFilteredProbeAndProgress, testProbeErrorsAndSpeed, testTargetEditing, testOverview, testProfileSwitchAndApply, testSelectionFeedback,
     testConnectionDraftsAndNoCandidate, testConnectionErrorsAndCheck, testRecoverySettings, testConnectionSnapshotRace];
   for (const test of tests) await test();
   assert.ok(!source.includes('innerHTML'));
