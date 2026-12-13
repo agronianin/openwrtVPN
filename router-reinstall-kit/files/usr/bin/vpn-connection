@@ -80,6 +80,7 @@ pin_default() {
     "$BASE/config.json" > "$BASE/config.json.new" && mv "$BASE/config.json.new" "$BASE/config.json"
 }
 probe_current() {
+  check_output="${1:-$ROOT/last-check.json}"
   context > "$J/probe-before.json" || { echo 'Не удалось определить текущий узел через API' >&2; return 1; }
   passed=0; sum=0; code=0; reason=''
   for attempt in 1 2; do
@@ -98,8 +99,8 @@ probe_current() {
     --argjson time "$(date +%s)" --argjson passed "$passed" --arg sum "$sum" --arg code "${code:-0}" --arg reason "$reason" \
     '{time:$time,profile:$ctx[0].profile,node:$ctx[0].node,config:$ctx[0].config,ok:($passed==2),passed:$passed,attempts:2,
       target:$target[0],latency_ms:(if $passed>0 then (($sum|tonumber)*1000/$passed|round) else null end),
-      http_code:($code|tonumber),reason:$reason}' > "$ROOT/last-check.new" || return 1
-  mv "$ROOT/last-check.new" "$ROOT/last-check.json"
+      http_code:($code|tonumber),reason:$reason}' > "$check_output.new" || return 1
+  mv "$check_output.new" "$check_output"
 }
 collect_pool() {
   tested=0
@@ -154,8 +155,9 @@ collect_pool() {
 search_pool() {
   collect_pool
   jq '[group_by([.rank,.priority,.country_rank])[]|map(.node.tag)]' "$J/pool.json" > "$J/tiers.json"
-  tier=0; tiers=$(jq length "$J/tiers.json"); : > "$J/results.jsonl"
+  tier=0; tiers=$(jq length "$J/tiers.json")
   while [ "$tier" -lt "$tiers" ]; do
+    : > "$J/results.jsonl"
     count=$(jq --argjson n "$tier" '.[$n]|length' "$J/tiers.json"); offset=0
     while [ "$offset" -lt "$count" ]; do
       same_context || fail 'Профиль, узел или настройки изменились; подбор отменён'
@@ -175,11 +177,26 @@ search_pool() {
       [ "$(jq -r .state "$J/test.json")" = done ] || fail 'Проверка кандидатов завершилась ошибкой; старый узел сохранён'
       jq -c '.results[]' "$J/test.json" >> "$J/results.jsonl"
       tested=$((tested+$(jq .total "$J/test.json"))); offset=$((offset+60))
+      jq --argjson count "$tested" '.done=$count' "$ROOT/job.json" > "$ROOT/job.new"; mv "$ROOT/job.new" "$ROOT/job.json"
       /usr/bin/vpn-node-tests discard "$test_id" >/dev/null 2>&1 || true
       rm -f "$J/test-id"
     done
-    jq -s '[.[]|select(.ok)]|sort_by(.latency_ms)|.[0]//null' "$J/results.jsonl" > "$J/winner.json"
-    if jq -e '.tag!=null' "$J/winner.json" >/dev/null; then return 0; fi
+    jq -cs '[.[]|select(.ok)]|sort_by(.latency_ms)[]' "$J/results.jsonl" > "$J/candidates.jsonl"
+    while IFS= read -r candidate; do
+      printf '%s\n' "$candidate" > "$J/winner.json"
+      message switching 'Кандидат прошёл отдельный тест; проверяю его в рабочем VPN'
+      result=0
+      flock -n -E 75 /tmp/vpn-subscriptions.lock env VPN_CONNECTION_COMMIT=1 "$SELF" _commit "$1" </dev/null || result=$?
+      case "$result" in
+        0) return 0 ;;
+        76)
+          # Limit brief live switches even if many candidates passed the isolated test.
+          rejected=$((rejected+1))
+          [ "$rejected" -lt 3 ] || return 1
+          ;;
+        *) fail 'Переключение не подтверждено; смотрите диагностику' ;;
+      esac
+    done < "$J/candidates.jsonl"
     tier=$((tier+1))
   done
   return 1
@@ -197,14 +214,20 @@ commit_winner() {
     selection_pending=1
     restore_selection() {
       trap - EXIT HUP INT TERM
+      [ ! -e "$ROOT/off" ] || return 0
       [ "$selection_pending" != 1 ] || select_node "$(jq -r .selector "$J/context.json")" \
         || echo 'Не удалось восстановить предыдущий выбор' >&2
     }
     trap restore_selection EXIT
     trap 'exit 1' HUP INT TERM
     select_node "$winner" || fail 'Не удалось подтвердить переключение'
-    if ! probe_current || [ "$passed" != 2 ]; then
-      fail 'После переключения проверка не прошла'
+    if ! probe_current "$J/candidate-check.json" || [ "$passed" != 2 ]; then
+      echo 'Проверка кандидата через рабочий VPN не прошла' >&2
+      [ ! -e "$ROOT/off" ] || fail 'VPN выключен во время переключения'
+      select_node "$(jq -r .selector "$J/context.json")" || fail 'Не удалось восстановить предыдущий выбор'
+      selection_pending=0; trap - EXIT HUP INT TERM
+      same_context || fail 'Подключение изменилось после отката; подбор отменён'
+      return 76
     fi
     pin_default "$winner" || fail 'Не удалось сохранить выбранный узел'
     selection_pending=0; trap - EXIT HUP INT TERM
@@ -238,7 +261,7 @@ commit_winner() {
     mv "$BASE/config.json.new" "$BASE/config.json"
     restored=0
     if [ ! -e "$ROOT/off" ] && /etc/init.d/sing-box restart; then
-      if wait_select "$winner" && probe_current && [ "$passed" = 2 ]; then restored=1; fi
+      if wait_select "$winner" && probe_current "$J/candidate-check.json" && [ "$passed" = 2 ]; then restored=1; fi
     fi
     if [ "$restored" != 1 ]; then
       fail 'Применение не прошло проверку'
@@ -248,7 +271,7 @@ commit_winner() {
   jq --arg config "$(sha256sum "$BASE/config.json" | cut -d' ' -f1)" \
     '{config:$config,items:(map({key:.node.tag,value:.title})|from_entries)}' "$J/pool.json" > "$BASE/profiles/loaded-titles.json.new"
   mv "$BASE/profiles/loaded-titles.json.new" "$BASE/profiles/loaded-titles.json"
-  jq --arg hash "$(sha256sum "$BASE/config.json" | cut -d' ' -f1)" '.config=$hash' "$ROOT/last-check.json" > "$ROOT/last-check.new"
+  jq --arg hash "$(sha256sum "$BASE/config.json" | cut -d' ' -f1)" '.config=$hash' "$J/candidate-check.json" > "$ROOT/last-check.new"
   mv "$ROOT/last-check.new" "$ROOT/last-check.json"
   jq --slurpfile selected "$J/winner.json" '.selected=$selected[0]' "$ROOT/job.json" > "$ROOT/job.new"; mv "$ROOT/job.new" "$ROOT/job.json"
 }
@@ -318,18 +341,17 @@ worker() {
       flock -n -E 75 /tmp/vpn-subscriptions.lock env VPN_CONNECTION_COMMIT=1 "$SELF" _freeze "$1" \
         || fail 'Не удалось сохранить текущий узел перед поиском'
     fi
-    found=0; search_pool && found=1
-    if [ "$found" = 0 ] && [ "$(jq -r .refresh_on_failure "$J/settings.json")" = true ]; then
+    found=0; rejected=0; search_pool "$1" && found=1
+    if [ "$found" = 0 ] && [ "$rejected" = 0 ] && [ "$(jq -r .refresh_on_failure "$J/settings.json")" = true ]; then
       message refreshing 'Рабочих узлов нет; обновляю подписки профиля без изменения подключения'
       jq -r '.subscriptions[]' "$J/profile.json" | while IFS= read -r source; do /usr/bin/vpn-profiles update "$source" || true; done
       same_context || fail 'Подключение изменилось во время обновления; поиск отменён'
-      search_pool && found=1
+      search_pool "$1" && found=1
     fi
     if [ "$found" = 1 ]; then
-      message switching 'Рабочий кандидат найден; повторно проверяю контекст перед переключением'
-      flock -n -E 75 /tmp/vpn-subscriptions.lock env VPN_CONNECTION_COMMIT=1 "$SELF" _commit "$1" \
-        || fail 'Переключение не подтверждено; смотрите диагностику'
       message selected 'Подбор завершён: выбран проверенный узел'
+    elif [ "$rejected" -gt 0 ]; then
+      message not_found "Кандидаты не подтвердились в рабочем VPN ($rejected); прежний узел сохранён"
     else message not_found 'Рабочих кандидатов не найдено; текущий узел сохранён'; fi
   fi
   jq '.state="done"' "$ROOT/job.json" > "$ROOT/job.new"; mv "$ROOT/job.new" "$ROOT/job.json"

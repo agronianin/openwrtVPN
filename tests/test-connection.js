@@ -38,6 +38,7 @@ if(process.env.TEST_CONTEXT_CHANGE) {
  fs.writeFileSync(file,JSON.stringify(catalog));
 }
 if(process.env.TEST_OFF_DURING_SEARCH) fs.writeFileSync(process.env.VPN_CONNECTION_ROOT+'/off','1');
+if(process.env.TEST_ISOLATED_REJECT) delete results[process.env.TEST_ISOLATED_REJECT];
 console.log(JSON.stringify({id:'test-job',state:'done',total:request.tags.length,done:request.tags.length,results:request.tags.map(tag=>({
  tag,title:tag,type:'vless',passed:results[tag]?.passed??0,attempts:2,ok:results[tag]?.passed===2,latency_ms:results[tag]?.latency??null,http_code:204
 }))}));
@@ -58,7 +59,8 @@ if(url==='https://ya.ru') process.exit(process.env.TEST_WAN_FAIL?28:0);
 const countFile=root+'/probe-count', n=fs.existsSync(countFile)?Number(fs.readFileSync(countFile)):0;fs.writeFileSync(countFile,String(n+1));
 const current=JSON.parse(fs.readFileSync(root+'/api.json')).proxies['vpn-out'].now;
 const results=JSON.parse(fs.readFileSync(root+'/results.json'));
-const good=n>=Number(process.env.TEST_FAIL_FIRST||0) && results[current]?.passed===2;
+const good=n>=Number(process.env.TEST_FAIL_FIRST||0) && results[current]?.passed===2 &&
+ !String(process.env.TEST_LIVE_FAIL||'').split(',').includes(current);
 console.log(good?'204 0.1':'000 0.1');process.exit(good?0:28);
 `);
 mock('sing-box', String.raw`#!/usr/bin/env node
@@ -111,6 +113,37 @@ async function finish(fixture) {
 }
 async function start(fixture,kind) {
   const launched=fixture.run(['start',kind]);assert.equal(launched.status,0,launched.stderr);return finish(fixture);
+}
+// Отдельный тест успешен, но живой VPN не отвечает: откат подтверждён, следующий узел проверяется без рестарта.
+async function testLiveCandidateFallback(exhausted) {
+  const f = setup(exhausted ? 'live-no-fallback' : 'live-fallback');
+  const config = JSON.parse(fs.readFileSync(path.join(f.root, 'config.json')));
+  const tags = ['src-old', 'src-fast', 'src-slow'];
+  config.outbounds.find(node => node.tag === 'vpn-out').outbounds = tags;
+  config.outbounds.push(...tags.slice(1).map(tag => ({type:'vless', tag, server:tag+'.example.org', server_port:443})));
+  f.write('config.json', config);
+  f.write('api.json', {proxies:{
+    ...Object.fromEntries(tags.map(tag => [tag, {type:'VLESS'}])), 'vpn-out':{all:tags, now:'src-old'}
+  }});
+  if (!exhausted) {
+    // Как в реальном отказе, самый приоритетный уровень содержит ровно одного кандидата.
+    const catalog = JSON.parse(fs.readFileSync(path.join(f.root, 'profiles/catalog.json')));
+    catalog.subscriptions[0].priority = ['src-fast'];
+    f.write('profiles/catalog.json', catalog);
+  }
+  f.settings.allow_reload = false; f.save();
+  f.env.TEST_ISOLATED_REJECT = 'src-old';
+  f.env.TEST_LIVE_FAIL = exhausted ? 'src-fast,src-slow' : 'src-fast';
+  const result = await start(f, 'find');
+  assert.equal(result.job.state, 'done', JSON.stringify(result));
+  assert.equal(result.job.phase, exhausted ? 'not_found' : 'selected');
+  assert.equal(result.job.done, tags.length);
+  assert.equal(result.job.selected?.tag, exhausted ? undefined : 'src-slow');
+  assert.equal(result.lastCheck.node, exhausted ? 'src-old' : 'src-slow');
+  assert.equal(result.lastCheck.ok, true);
+  const events = fs.readFileSync(path.join(f.root, 'events'), 'utf8').trim().split('\n');
+  assert.deepEqual(events, ['select src-fast', 'select src-old', 'select src-slow', ...(exhausted ? ['select src-old'] : [])]);
+  if (exhausted) assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.root, 'config.json'))), config);
 }
 async function test() {
   // Проверка сохраняется независимо от панели и не вызывает подбор; при OFF сеть вообще не запускается.
@@ -217,6 +250,8 @@ async function test() {
     assert.equal(fs.readFileSync(path.join(f.root,'config.json'),'utf8'),initial);
     assert.equal(fs.existsSync(path.join(f.root,'events')),false);
   }
+  await testLiveCandidateFallback(false);
+  await testLiveCandidateFallback(true);
   // Автовосстановление выключено — нет ни запросов проверки, ни подбора.
   f=setup('disabled');f.settings.enabled=false;f.save();assert.equal(f.run(['auto']).status,0);
   assert.equal(fs.existsSync(path.join(f.root,'probe-count')),false);assert.equal(fs.existsSync(path.join(f.root,'tested')),false);

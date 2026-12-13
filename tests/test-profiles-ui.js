@@ -660,28 +660,46 @@ async function testConnectionSnapshotRace() {
   assert.equal(timers.size, 0);
 }
 
-// Необязательная проверка настоящим Chrome: iframe задаёт точную мобильную ширину без новых npm-зависимостей.
+// В Chrome проверяем читаемость экранов и темы на разных ширинах без новых npm-зависимостей.
 function testMobileLayout() {
   if (!process.env.PROFILES_UI_CHROME) return;
   const { execFileSync } = require('node:child_process');
   const www = path.join(__dirname, '../router-reinstall-kit/files/opt/router-control/www');
   const css = ['vpn.css', 'profiles.css'].map(name => fs.readFileSync(path.join(www, name), 'utf8')).join('\n');
-  const baseStyle = fs.readFileSync(path.join(www, 'cgi-bin/router-control'), 'utf8').match(/<style>[\s\S]*?<\/style>/)[0];
+  const cgi = fs.readFileSync(path.join(www, 'cgi-bin/router-control'), 'utf8');
+  const baseHead = cgi.match(/<head>([\s\S]*?<\/style>)/)[1];
+  const header = cgi.match(/<header>[\s\S]*?<\/header>/)[0];
   const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'profiles-ui-chrome-'));
   const fixture = JSON.parse(JSON.stringify(initial));
   fixture.connection.lastCheck = { time: 1794770000, profile: 'old-profile', node: 'old-node', ok: false, passed: 0, attempts: 2,
     latency_ms: null, http_code: 503, reason: 'LongErrorWithoutSpaces'.repeat(8) };
   const seed = JSON.stringify(fixture).replace(/</g, '\\u003c');
-  const document = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    baseStyle + '<style>' + css + '</style><main><div id="vpn-app"></div></main>' +
-    '<script id="vpn-profile-data" type="application/json">' + seed + '</script><script>' + source + '</script>';
   try {
     for (const width of [320, 390, 600, 1200]) {
+      const dark = width === 390 || width === 1200;
+      // srcdoc на data: не имеет хранилища; меняем системную тему без изменения настроек Chrome.
+      const themeMock = '<script>const system={matches:' + dark + ',addEventListener(_,fn){this.update=fn;}};' +
+        'window.matchMedia=()=>system;const stored=new Map();Object.defineProperty(window,"localStorage",{value:{' +
+        'getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)}});</script>';
+      const document = '<!doctype html><meta charset="utf-8">' + themeMock + baseHead + '<style>' + css + '</style>' +
+        header + '<main><div id="vpn-app"></div></main>' +
+        '<script id="vpn-profile-data" type="application/json">' + seed + '</script><script>' + source + '</script>';
       const shell = '<!doctype html><body style="margin:0"><script>' +
         'const frame=document.createElement("iframe");frame.style="border:0;width:' + width + 'px;height:1800px";' +
         'frame.onload=async()=>{try{const d=frame.contentDocument,w=frame.contentWindow,app=d.getElementById("vpn-app");' +
         'if(!app)throw Error("Missing app");if(w.innerWidth!==' + width + ')throw Error("Wrong viewport");' +
-        'if(parseFloat(w.getComputedStyle(app).fontSize)<' + (width <= 600 ? 18 : 17) + ')throw Error("Body font too small");' +
+        'const select=d.getElementById("panel-theme"), root=d.documentElement, scheme=()=>w.getComputedStyle(root).colorScheme;' +
+        'const change=value=>{select.value=value;select.dispatchEvent(new Event("change"));};' +
+        'if(select.value!=="system"||scheme()!==' + JSON.stringify(dark ? 'dark' : 'light') + ')throw Error("Default system theme");' +
+        'change("dark");if(scheme()!=="dark"||w.localStorage.getItem("openwrtvpn-theme")!=="dark")throw Error("Dark preference");' +
+        'change("light");if(scheme()!=="light"||w.localStorage.getItem("openwrtvpn-theme")!=="light")throw Error("Light preference");' +
+        'w.eval("system.matches=true;system.update()");if(scheme()!=="light")throw Error("Manual mode overwritten");' +
+        'change("system");if(scheme()!=="dark"||w.localStorage.getItem("openwrtvpn-theme"))throw Error("Return to system");' +
+        'w.eval("system.matches=' + dark + ';system.update()");' +
+        'if(parseFloat(w.getComputedStyle(app).fontSize)<' + (width <= 600 ? 20 : 17) + ')throw Error("Body font too small");' +
+        'if(parseFloat(w.getComputedStyle(app.querySelector(".vp-connection-metrics")).fontSize)<' + (width <= 600 ? 17 : 15) +
+        ')throw Error("Metrics font too small");' +
+        'if(select.getBoundingClientRect().right>root.clientWidth)throw Error("Theme selector overflow");' +
         'const tiles=[...app.querySelectorAll(".vp-connection-actions button")];' +
         'if(tiles.length!==4||new Set(tiles.map(n=>n.getBoundingClientRect().top)).size!==' + (width <= 600 ? 2 : 1) + ')throw Error("Status tiles");' +
         'const check=app.querySelector(".vp-last-check").getBoundingClientRect(), main=app.querySelector(".vp-connection-main").getBoundingClientRect();' +
@@ -720,7 +738,7 @@ function testMobileLayout() {
       assert.ok(output.includes('data-layout="pass"'), 'Layout ' + width + ': ' + (output.match(/data-layout="([^"]*)"/) || [])[1]);
     }
   } finally { fs.rmSync(profile, { recursive: true, force: true }); }
-  console.log('PASS: Chrome layouts at 320, 390, 600 and 1200 px, including inline probe results and stable node position');
+  console.log('PASS: Chrome layouts and themes at 320, 390, 600 and 1200 px, including inline probe results and stable node position');
 }
 
 // Ответы заданий и виртуальное время позволяют проверить polling без реальной сети и ожидания.

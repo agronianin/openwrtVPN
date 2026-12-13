@@ -1292,51 +1292,79 @@ cat <<'EOF'
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OpenWrtVPN</title>
+  <script>
+    (function () {
+      var key = 'openwrtvpn-theme', preference = 'system', system = matchMedia('(prefers-color-scheme: dark)');
+      try {
+        var stored = localStorage.getItem(key);
+        if (stored === 'light' || stored === 'dark') preference = stored;
+      } catch (_) {}
+      function apply() {
+        document.documentElement.dataset.theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
+      }
+      apply();
+      if (system.addEventListener) system.addEventListener('change', apply);
+      else if (system.addListener) system.addListener(apply);
+      document.addEventListener('DOMContentLoaded', function () {
+        var select = document.getElementById('panel-theme');
+        if (!select) return;
+        select.value = preference;
+        select.parentElement.hidden = false;
+        select.addEventListener('change', function () {
+          preference = select.value;
+          apply();
+          try {
+            if (preference === 'system') localStorage.removeItem(key);
+            else localStorage.setItem(key, preference);
+          } catch (_) {}
+        });
+      });
+    }());
+  </script>
   <style>
-    :root { color-scheme: light; --bg: #eef2f4; --panel: #fff; --line: #d7dee3; --text: #182026; --muted: #64727d; --blue: #1769aa; --green: #1f7a4d; --amber: #9a6100; --red: #b12a34; }
     body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--text); background: var(--bg); }
-    header { padding: 18px 22px; background: #13202b; color: #fff; }
+    header { padding: 18px 22px; background: var(--panel); color: var(--text); }
     main { padding: 16px 20px 28px; max-width: 1220px; margin: 0 auto; }
     h1 { margin: 0; font-size: 22px; }
     h2 { margin: 0; font-size: 18px; }
-    h3 { margin: 22px 0 10px; font-size: 15px; color: #273541; }
+    h3 { margin: 22px 0 10px; font-size: 15px; color: var(--text); }
     p { margin: 7px 0 0; color: var(--muted); }
-    code { display: block; margin-top: 6px; color: #384650; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; background: #101820; color: #eef4f8; padding: 12px; border-radius: 6px; font-size: 12px; }
+    code { display: block; margin-top: 6px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; background: var(--code-bg); color: var(--code-text); padding: 12px; border-radius: 6px; font-size: 12px; }
     input[type=radio] { position: absolute; left: -9999px; }
     .tabs { display: flex; gap: 8px; margin: 14px 0; flex-wrap: wrap; }
-    .tabs label { padding: 9px 13px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; font-weight: 700; }
-    #tab-overview:checked ~ .tabs label[for=tab-overview], #tab-modem:checked ~ .tabs label[for=tab-modem], #tab-vpn:checked ~ .tabs label[for=tab-vpn] { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .tabs label { padding: 9px 13px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; font-weight: 700; }
+    #tab-overview:checked ~ .tabs label[for=tab-overview], #tab-modem:checked ~ .tabs label[for=tab-modem], #tab-vpn:checked ~ .tabs label[for=tab-vpn] { background: var(--selection); border-color: var(--blue); color: var(--text); }
     .tab { display: block; }
     #tab-overview:checked ~ .tab-overview, #tab-modem:checked ~ .tab-modem, #tab-vpn:checked ~ .tab-vpn { display: block; }
     .status-panel, .result, .section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
     .panel-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
     .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
-    .item { border: 1px solid #e3e8ec; border-radius: 7px; padding: 10px; background: #fbfcfd; min-height: 82px; }
+    .item { border: 1px solid var(--line); border-radius: 7px; padding: 10px; background: var(--surface); min-height: 82px; }
     .item-label { color: var(--muted); font-size: 12px; }
     .item-value { margin-top: 4px; font-weight: 750; overflow-wrap: anywhere; }
     .item-hint { margin-top: 6px; color: var(--muted); font-size: 12px; }
-    .badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 8px; color: #fff; font-size: 12px; font-weight: 750; }
-    .badge.ok { background: var(--green); }
-    .badge.warn { background: var(--amber); }
-    .badge.bad { background: var(--red); }
+    .badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 8px; font-size: 12px; font-weight: 750; }
+    .badge.ok { background: var(--good-bg); color: var(--green); }
+    .badge.warn { background: var(--warn-bg); color: var(--amber); }
+    .badge.bad { background: var(--bad-bg); color: var(--red); }
     .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
-    .action-card { display: flex; flex-direction: column; gap: 9px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
-    button { width: 100%; border: 0; border-radius: 6px; background: var(--blue); color: #fff; padding: 10px; font-weight: 800; cursor: pointer; min-height: 42px; white-space: normal; overflow-wrap: anywhere; }
+    .action-card { display: flex; flex-direction: column; gap: 9px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+    button { width: 100%; border: 0; border-radius: 6px; background: var(--primary); color: var(--primary-text); padding: 10px; font-weight: 800; cursor: pointer; min-height: 42px; white-space: normal; overflow-wrap: anywhere; }
     .action-body strong { display: block; }
-    .action-card input { box-sizing: border-box; width: 100%; margin-top: 7px; padding: 8px; border: 1px solid #c8d0d7; border-radius: 5px; }
+    .action-card input { box-sizing: border-box; width: 100%; margin-top: 7px; padding: 8px; border: 1px solid var(--control-line); border-radius: 5px; }
     .inline-result { margin-top: 2px; }
     .inline-result:empty { display: none; }
     .action-card .result, .editor-card .result { margin: 0; }
-    textarea { box-sizing: border-box; width: 100%; min-height: 190px; margin-top: 9px; padding: 9px; border: 1px solid #c8d0d7; border-radius: 6px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #182026; background: #fbfcfd; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 190px; margin-top: 9px; padding: 9px; border: 1px solid var(--control-line); border-radius: 6px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); background: var(--panel); }
     .table-wrap { overflow-x: auto; margin-top: 10px; }
-    table { width: 100%; border-collapse: collapse; background: #fff; }
-    th, td { border: 1px solid #dfe5ea; padding: 7px 8px; text-align: left; white-space: nowrap; }
-    th { background: #eef3f6; color: #273541; }
+    table { width: 100%; border-collapse: collapse; background: var(--panel); }
+    th, td { border: 1px solid var(--line); padding: 7px 8px; text-align: left; white-space: nowrap; }
+    th { background: var(--surface); color: var(--text); }
     .editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 10px; }
-    .editor-card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+    .editor-card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
     .editor-card label { display: block; font-weight: 800; }
-    .group-title { margin: 18px 0 8px; color: #273541; font-size: 15px; }
+    .group-title { margin: 18px 0 8px; color: var(--text); font-size: 15px; }
     .command-details { margin-top: 8px; }
     .command-details summary { font-size: 12px; }
     .result.ok { border-left: 5px solid var(--green); }
@@ -1352,6 +1380,13 @@ cat <<'EOF'
 <body>
 <header>
   <h1>OpenWrtVPN</h1>
+  <label class="theme-control" hidden>Тема
+    <select id="panel-theme">
+      <option value="system">Системная</option>
+      <option value="light">Светлая</option>
+      <option value="dark">Тёмная</option>
+    </select>
+  </label>
 </header>
 <main>
 EOF
