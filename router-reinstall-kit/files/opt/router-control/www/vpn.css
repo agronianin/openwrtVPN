@@ -20,7 +20,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { background: var(--bg); font-size: 1.0625rem; line-height: 1.5; }
+body { background: var(--bg); font-size: 1.125rem; line-height: 1.5; }
 header {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   background: var(--panel); color: var(--text); border-bottom: 1px solid var(--line); padding: 10px max(16px, calc((100% - 1028px) / 2));
@@ -85,9 +85,10 @@ details > summary { min-height: 44px; padding: 11px 0; }
 .table-wrap { max-width: 100%; }
 .empty-state { padding: 16px 0; }
 @media (max-width: 600px) {
-  :root { --small-text: 1.0625rem; --code-size: 1rem; }
-  body { font-size: 1.25rem; }
-  h2 { font-size: 1.5rem; }
+  :root { --small-text: 1.25rem; --code-size: 1.125rem; }
+  body { font-size: 1.5rem; line-height: 1.4; }
+  h2 { font-size: 1.75rem; }
+  h3, .group-title { font-size: 1.375rem; }
   .advanced > summary, .profile-editor > summary { font-size: inherit; }
   header { padding: 12px; }
   main { padding: 8px 12px 24px; }
@@ -95,14 +96,14 @@ details > summary { min-height: 44px; padding: 11px 0; }
   .vpn-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; }
   .vpn-nav a { display: grid; place-items: center; padding: 8px 4px; font-size: var(--small-text); overflow-wrap: anywhere; }
   .vpn-view, .inline-result { scroll-margin-top: 114px; }
-  button, .tab-vpn .action-card button { min-height: 52px; }
+  button, .tab-vpn .action-card button { min-height: 56px; }
   .tab-vpn .actions, .editor-grid { grid-template-columns: minmax(0, 1fr); }
   .status-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .tab-modem .status-grid, .tab-overview > .status-panel .status-grid { gap: 8px; }
   .tab-vpn .item { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 10px; align-items: start; }
   .tab-vpn .item-value { margin: 0; }
   .tab-vpn .result .item { display: block; }
-  input:not([type=hidden]):not([type=radio]):not([type=checkbox]), select { min-height: 48px; }
+  input:not([type=hidden]):not([type=radio]):not([type=checkbox]), select { min-height: 52px; }
   details > summary { min-height: 48px; }
   .icon-button { min-width: 48px; width: 48px; height: 48px; min-height: 48px; }
   .editor-card { padding: 12px; }

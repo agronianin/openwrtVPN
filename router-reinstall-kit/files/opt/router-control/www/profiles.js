@@ -266,14 +266,15 @@
   function operationStart(action, arg) {
     if (action === 'vpn_profiles_on') return 'Включаю VPN...';
     if (action === 'vpn_profiles_node') return 'Повторно проверяю узел перед переключением…';
+    if (action === 'vpn_profiles_node_manual') return 'Переключаю VPN без проверки доступности…';
     if (action === 'vpn_profiles_activate') return arg === 'off' ? 'Выключаю VPN...' : 'Применяю профиль; возможен краткий разрыв соединений...';
     return 'Выполняется...';
   }
-  function selectionOutput(arg) {
+  function selectionOutput(arg, unchecked) {
     if (!snapshot.selection || snapshot.selection.tag !== arg) {
       return 'Команда отправлена, но выбор узла не подтверждён. Обновите состояние перед повтором.';
     }
-    return 'Переключение на проверенный узел подтверждено.';
+    return unchecked ? 'Узел выбран без проверки доступности.' : 'Переключение на проверенный узел подтверждено.';
   }
   async function request(action, arg, target, extra, saving, savedDrafts) {
     if (busy || (connectionWorking() && !(action === 'vpn_profiles_activate' && arg === 'off'))) return false;
@@ -288,7 +289,8 @@
     target.classList.remove('vp-error'); target.classList.add('vp-pending');
     target.textContent = operationStart(action, arg);
     var controller = new AbortController(), timeout;
-    var waitMs = action === 'vpn_profiles_node' ? 45000 : 90000;
+    var selecting = action === 'vpn_profiles_node' || action === 'vpn_profiles_node_manual';
+    var waitMs = selecting ? 45000 : 90000;
     try {
       var params = new URLSearchParams({ action: action, ajax: '1', tab: 'vpn' });
       if (arg !== undefined) params.set('arg', arg);
@@ -339,11 +341,9 @@
         (savedDrafts || []).forEach(function (key) { drafts.delete(key); });
       } else drafts.clear();
       render();
-      var output = String(payload.output);
-      if (action === 'vpn_profiles_node') output = selectionOutput(arg);
-      notice.textContent = payload.output === undefined ? 'Готово' : output;
-      if (action === 'vpn_profiles_node') notice.textContent = output;
-      if (action === 'vpn_profiles_node' && (!snapshot.selection || snapshot.selection.tag !== arg)) {
+      notice.textContent = selecting ? selectionOutput(arg, action === 'vpn_profiles_node_manual') :
+        payload.output === undefined ? 'Готово' : String(payload.output);
+      if (selecting && (!snapshot.selection || snapshot.selection.tag !== arg)) {
         notice.classList.add('vp-warning');
       }
       return true;
@@ -1114,23 +1114,37 @@
           var speedCheck = button('Тест скорости', function () { return startProbe([node.tag], true, 1, node.tag); });
           var actions = el('div', undefined, 'vp-test-pair'); actions.append(check, speedCheck); group.append(actions);
           var status = result(group), measurement = result(group);
-          var apply;
-          function canApply() {
+          var apply, applyUnchecked;
+          function canSelect() {
+            return !probing() && !busy && !connectionWorking() && snapshot.active === profile.id &&
+              snapshot.running && snapshot.effective?.tag !== node.tag;
+          }
+          function hasProof() {
             var last = nodeResults.get(node.tag);
-            return !check.disabled && snapshot.active === profile.id && snapshot.running && snapshot.effective?.tag !== node.tag &&
-              last?.item.ok && last.job && last.started >= Date.now() / 1000 - 300;
+            return last?.item.ok && last.job && last.started >= Date.now() / 1000 - 300;
           }
           if (profile && node.selectable) {
+            var selectionActions = formActions(group), selectionStatus = result(group);
             apply = button('Переключить VPN на этот узел', function () {
-              if (!canApply()) { fail(status, 'Сначала повторите быстрый тест этого узла.'); return; }
-              return request('vpn_profiles_node', node.tag, status, { content: nodeResults.get(node.tag).job, profile: profile.id, revision: snapshot.revision });
-            });
-            group.append(apply);
-            group.append(el('p', 'Для переключения нужны две успешные HTTPS-попытки за последние пять минут. Перед переключением роутер проверит узел ещё раз.'));
+              if (!canSelect() || !hasProof()) { fail(selectionStatus, 'Сначала повторите быстрый тест этого узла.'); return; }
+              return request('vpn_profiles_node', node.tag, selectionStatus, {
+                content: nodeResults.get(node.tag).job, profile: profile.id, revision: snapshot.revision
+              });
+            }, 'Требует две успешные HTTPS-попытки за последние пять минут и повторную проверку перед сменой узла.');
+            applyUnchecked = button('Выбрать без проверки', function () {
+              if (!canSelect() || !window.confirm(
+                'Выбрать «' + displayName(node) + '» без проверки? Если узел не отвечает, сайты через VPN могут не открыться.'
+              )) return;
+              return request('vpn_profiles_node_manual', node.tag, selectionStatus, { profile: profile.id, revision: snapshot.revision });
+            }, 'Ручной выбор без теста доступности. Работает только для загруженных узлов активного профиля.');
+            selectionActions.append(apply, applyUnchecked);
           } else if (profile) group.append(el('p', 'Узел есть в профиле, но ещё не загружен в рабочую конфигурацию.'));
           function drawNode() {
             check.disabled = speedCheck.disabled = probing() || busy || connectionWorking() || !targetId;
-            if (apply) apply.disabled = !canApply();
+            if (apply) {
+              applyUnchecked.disabled = !canSelect();
+              apply.disabled = applyUnchecked.disabled || !hasProof();
+            }
             if (probeNode === node.tag) {
               jobStatus(status, probeStarting ? 'Запуск проверки…' : probing() ? (probeJob.phase === 'speed' ? 'Замер скорости…' : 'Проверка HTTPS…') :
                 probeJob && probeJob.state === 'failed' ? 'Ошибка проверки' : '');

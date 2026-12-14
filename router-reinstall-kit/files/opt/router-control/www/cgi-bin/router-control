@@ -1004,6 +1004,8 @@ case "$ACTION" in vpn_profiles_*)
     vpn_profiles_activate) /usr/bin/vpn-profiles activate "$ARG" > "$output_file" 2>&1 ;;
     vpn_profiles_on) /usr/bin/vpnctl on > "$output_file" 2>&1 ;;
     vpn_profiles_node) /usr/bin/vpn-profiles node-checked "$ARG" "$(url_decode "$(field profile)")" "$CONTENT" "$(url_decode "$(field revision)")" > "$output_file" 2>&1 ;;
+    vpn_profiles_node_manual)
+      /usr/bin/vpn-profiles node-manual "$ARG" "$(url_decode "$(field profile)")" "$(url_decode "$(field revision)")" > "$output_file" 2>&1 ;;
     vpn_profiles_update) /usr/bin/vpn-profiles queue-update "$ARG" > "$output_file" 2>&1 ;;
     vpn_profiles_test) /usr/bin/vpn-profiles test "$ARG" > "$output_file" 2>&1 ;;
     vpn_profiles_targets_save)

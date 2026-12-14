@@ -195,6 +195,31 @@ async function testConnectionAndSearch() {
   assert.deepEqual(nodeCards(), [nodeCard('b')]);
 }
 
+// Неудачный HTTPS-тест блокирует проверенный выбор, но ручной выбор доступен после подтверждения.
+async function testManualNodeSelectionAfterFailure() {
+  const fixture = structuredClone(initial);
+  fixture.nodes.find(node => node.tag === 'extra').selectable = true;
+  boot(fixture);
+  openDetails(disclosure('Подбор узла профиля «Work»'));
+  const card = openDetails(nodeCard('extra'));
+  const item = { tag: 'extra', ok: false, passed: 0, attempts: 2, latency_ms: null, error: 'Request timed out' };
+  replies.push({ ok: true, job: { ...probeJob('done', 1, [item]), started_at: Date.now()/1000, total: 1 } });
+  await click('Быстрый тест', card);
+  assert.ok(card.textContent.includes(item.error));
+  assert.ok(named('Переключить VPN на этот узел', card).disabled);
+  confirmAnswer = false;
+  await click('Выбрать без проверки', card);
+  assert.equal(requests.length, 1);
+  confirmAnswer = true;
+  replies.push({ ok: true, snapshot: { ...fixture, selection: {mode:'manual', tag:'extra'}, effective: {tag:'extra', title:'Extra'} } });
+  await click('Выбрать без проверки', card);
+  assert.deepEqual(requests[1].fields, {
+    action:'vpn_profiles_node_manual', ajax:'1', tab:'vpn', arg:'extra', profile:'work', revision:fixture.revision
+  });
+  assert.ok(root.textContent.includes('Узел выбран без проверки доступности.'));
+  assert.ok(root.textContent.includes('Доступность не проверена'));
+}
+
 // Одиночная проверка обновляет только карточку узла и сохраняет её при переходах по вкладкам.
 async function testSingleNodeProbe() {
   boot(); await click('Узлы');
@@ -671,6 +696,7 @@ function testMobileLayout() {
   const header = cgi.match(/<header>[\s\S]*?<\/header>/)[0];
   const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'profiles-ui-chrome-'));
   const fixture = JSON.parse(JSON.stringify(initial));
+  fixture.nodes.find(node => node.tag === 'extra').selectable = true;
   fixture.connection.lastCheck = { time: 1794770000, profile: 'old-profile', node: 'old-node', ok: false, passed: 0, attempts: 2,
     latency_ms: null, http_code: 503, reason: 'LongErrorWithoutSpaces'.repeat(8) };
   const seed = JSON.stringify(fixture).replace(/</g, '\\u003c');
@@ -696,8 +722,8 @@ function testMobileLayout() {
         'w.eval("system.matches=true;system.update()");if(scheme()!=="light")throw Error("Manual mode overwritten");' +
         'change("system");if(scheme()!=="dark"||w.localStorage.getItem("openwrtvpn-theme"))throw Error("Return to system");' +
         'w.eval("system.matches=' + dark + ';system.update()");' +
-        'if(parseFloat(w.getComputedStyle(app).fontSize)<' + (width <= 600 ? 20 : 17) + ')throw Error("Body font too small");' +
-        'if(parseFloat(w.getComputedStyle(app.querySelector(".vp-connection-metrics")).fontSize)<' + (width <= 600 ? 17 : 15) +
+        'if(parseFloat(w.getComputedStyle(app).fontSize)<' + (width <= 600 ? 24 : 18) + ')throw Error("Body font too small");' +
+        'if(parseFloat(w.getComputedStyle(app.querySelector(".vp-connection-metrics")).fontSize)<' + (width <= 600 ? 20 : 15) +
         ')throw Error("Metrics font too small");' +
         'if(select.getBoundingClientRect().right>root.clientWidth)throw Error("Theme selector overflow");' +
         'const tiles=[...app.querySelectorAll(".vp-connection-actions button")];' +
@@ -845,7 +871,8 @@ async function testTargetEditing() {
 }
 
 (async function () {
-  const tests = [testAtomicSaveAndOrdering, testFailuresAndDiscard, testConnectionAndSearch, testSingleNodeProbe, testNodeMeasurements, testCatalogCrud, testNodeNameAndLocalGroup, testRuleActions,
+  const tests = [testAtomicSaveAndOrdering, testFailuresAndDiscard, testConnectionAndSearch, testManualNodeSelectionAfterFailure,
+    testSingleNodeProbe, testNodeMeasurements, testCatalogCrud, testNodeNameAndLocalGroup, testRuleActions,
     testLargeCatalog, testEffectiveAndRuleGuard, testImportAndRefresh, testUpdateJob, testLastCheck,
     testFilteredProbeAndProgress, testProbeErrorsAndSpeed, testTargetEditing, testOverview, testProfileSwitchAndApply, testSelectionFeedback,
     testConnectionDraftsAndNoCandidate, testConnectionErrorsAndCheck, testRecoverySettings, testConnectionSnapshotRace];

@@ -157,7 +157,11 @@ try {
   const curl = mock('curl', '');
   fs.writeFileSync(curl, `#!/usr/bin/env node
 const fs=require('node:fs'), file=process.env.TEST_SELECTOR, state=JSON.parse(fs.readFileSync(file));
-if(process.argv.some(arg=>arg.endsWith('/delay'))) { console.log(JSON.stringify(process.env.TEST_DELAY_FAIL ? {} : {delay:14})); }
+if(process.argv.some(arg=>arg.endsWith('/delay'))) {
+  const firstFailure=process.env.TEST_DELAY_FAIL_ONCE && !fs.existsSync(file+'.retry');
+  if(firstFailure) fs.writeFileSync(file+'.retry','1');
+  console.log(JSON.stringify(process.env.TEST_DELAY_FAIL || firstFailure ? {} : {delay:14}));
+}
 else if(process.argv.includes('PUT')) {
   const value=JSON.parse(fs.readFileSync(0,'utf8')).name;
   if(!process.env.TEST_REJECT_SELECTION) { state.proxies['vpn-out'].now=value; fs.writeFileSync(file,JSON.stringify(state)); }
@@ -196,7 +200,23 @@ else if(process.argv.includes('PUT')) {
   proof(now, true); selectorEnv.TEST_DELAY_FAIL = '1'; assert.notEqual(checkedSelect().status, 0);
   assert.equal(JSON.parse(fs.readFileSync(selector)).proxies['vpn-out'].now, 'loaded-node');
   delete selectorEnv.TEST_DELAY_FAIL;
+  // Разовый тайм-аут живой проверки не блокирует выбор: вторая попытка отвечает.
+  selectorEnv.TEST_DELAY_FAIL_ONCE = '1';
   const switched = checkedSelect(); assert.equal(switched.status, 0, switched.stderr);
+  assert.ok(fs.existsSync(selector+'.retry'));
+  assert.equal(JSON.parse(fs.readFileSync(selector)).proxies['vpn-out'].now, cached.tag);
+  // Ручное подтверждение обходит тест, но не проверки активного профиля, ревизии и загруженного узла.
+  const manual = (tag, profile, rev) => spawnSync('sh', [safeCli, 'node-manual', tag, profile, rev], {env: selectorEnv, encoding: 'utf8'});
+  const selected = JSON.parse(fs.readFileSync(selector));
+  selected.proxies['vpn-out'].now = 'loaded-node';
+  fs.writeFileSync(selector, JSON.stringify(selected));
+  proof(now, false); selectorEnv.TEST_DELAY_FAIL = '1';
+  for (const [tag, profile, rev] of [[cached.tag, 'wrong-profile', revision], [cached.tag, 'black', 'stale'], [second.tag, 'black', revision]]) {
+    assert.notEqual(manual(tag, profile, rev).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(selector)).proxies['vpn-out'].now, 'loaded-node');
+  }
+  const manualSwitch = manual(cached.tag, 'black', revision);
+  assert.equal(manualSwitch.status, 0, manualSwitch.stderr);
   assert.equal(JSON.parse(fs.readFileSync(selector)).proxies['vpn-out'].now, cached.tag);
   console.log('PASS: clean catalog initialization, stable node IDs, arbitrary profiles, stale revision, invalid refs, rule CRUD, no config restart');
 } finally { fs.rmSync(work, {recursive: true, force: true}); }
