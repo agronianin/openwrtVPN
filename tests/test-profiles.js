@@ -218,5 +218,21 @@ else if(process.argv.includes('PUT')) {
   const manualSwitch = manual(cached.tag, 'black', revision);
   assert.equal(manualSwitch.status, 0, manualSwitch.stderr);
   assert.equal(JSON.parse(fs.readFileSync(selector)).proxies['vpn-out'].now, cached.tag);
+  // Подписка заменила оба загруженных узла. Текущий остаётся в статусе, но в каталоге и ручном выборе доступны только свежие.
+  const live = JSON.stringify({outbounds: [cached, second]});
+  write('config.json', live);
+  write('profiles/loaded-titles.json', JSON.stringify({
+    config: require('node:crypto').createHash('sha256').update(live).digest('hex'),
+    items: {[cached.tag]: 'Прежний узел'}
+  }));
+  const latest = {...second, tag: 'test-source-new', server: 'new.example.com'};
+  write('profiles/cache/test-source.nodes', JSON.stringify(latest) + ',\n');
+  write('profiles/cache/test-source.titles', latest.tag + '\tСвежий узел\n');
+  const refreshed = JSON.parse(spawnSync('sh', [safeCli, 'snapshot'], {env: selectorEnv, encoding: 'utf8'}).stdout);
+  assert.deepEqual(refreshed.nodes.filter(n => n.subscription === 'test-source').map(n => n.tag), [latest.tag]);
+  assert.equal(refreshed.effective.title, 'Прежний узел');
+  assert.equal(refreshed.effective.tag, cached.tag);
+  assert.equal(manual(cached.tag, 'black', revision).status, 1);
+  assert.equal(fs.readFileSync(path.join(root, 'config.json'), 'utf8'), live);
   console.log('PASS: clean catalog initialization, stable node IDs, arbitrary profiles, stale revision, invalid refs, rule CRUD, no config restart');
 } finally { fs.rmSync(work, {recursive: true, force: true}); }

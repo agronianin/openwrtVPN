@@ -85,6 +85,18 @@ if(proxy.endsWith('21081') && n===0) console.log('403 0.02'); else console.log('
   assert.equal(config.outbounds[0].server, 'loaded.example');
   assert.equal(config.route.rules[1].outbound, 'two');
   assert.equal(config.dns.servers[0].routing_mark, 32768);
+  // В управляемом профиле проба использует актуальный кэш, а не адрес из ранее запущенного sing-box.
+  fs.writeFileSync(path.join(root, 'profiles/catalog.json'), JSON.stringify({subscriptions:[{id:'source'}]}));
+  const fresh = run(['start'], JSON.stringify({tags:['one'],target:'google',speed:false}));
+  assert.equal(fresh.status, 0, fresh.stderr);
+  await finish(JSON.parse(fresh.stdout));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(work, 'checked.json'))).outbounds[0].server, 'vpn.example');
+  // Даже сохранённый в рабочем конфиге тег больше нельзя проверять после удаления из источника.
+  const cachePath = path.join(root, 'profiles/cache/source.nodes');
+  const savedNodes = fs.readFileSync(cachePath);
+  fs.writeFileSync(cachePath, '{"type":"vless","tag":"replacement","server":"new.example","server_port":443},\n');
+  assert.notEqual(run(['start'], JSON.stringify({tags:['one'],target:'google',speed:false})).status, 0);
+  fs.writeFileSync(cachePath, savedNodes);
   // Две ошибки TLS — недоступность ресурса, а не ложный успех по открытому TCP-порту.
   env.STUB_CURL_MODE = 'tls-error';
   // После отката часов новая задача может оказаться раньше сохранённых по имени.

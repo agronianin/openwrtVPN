@@ -112,6 +112,7 @@ collect_pool() {
   for file in "$BASE/profiles/cache/"*.nodes; do
     [ -s "$file" ] || continue
     source_id=$(basename "$file" .nodes)
+    jq -e --arg id "$source_id" 'any(.subscriptions[]; .id==$id)' "$J/data/profiles/catalog.json" >/dev/null || continue
     jq -e --arg id "$source_id" '(.subscriptions|index($id))!=null or any(.nodes[];startswith($id+"-"))' "$J/profile.json" >/dev/null || continue
     cp "$file" "$J/data/profiles/cache/"
     [ ! -f "${file%.nodes}.titles" ] || cp "${file%.nodes}.titles" "$J/data/profiles/cache/"
@@ -129,10 +130,10 @@ collect_pool() {
     mv "$J/titles.new" "$J/titles.json"
   fi
   jq -Rn '[inputs]' < "$J/ru-tags" > "$J/ru.json"
-  jq --slurpfile cache "$J/cached.json" --slurpfile profile "$J/profile.json" --slurpfile titles "$J/titles.json" \
+  jq --slurpfile profile "$J/profile.json" --slurpfile titles "$J/titles.json" \
     --slurpfile ru "$J/ru.json" --slurpfile catalog "$J/data/profiles/catalog.json" '
     ($catalog[0].subscriptions|map({key:.id,value:(.priority//[])})|from_entries) as $priorities |
-    ([.outbounds[]|select(.type=="vless" or .type=="hysteria2")]+$cache[0])
+    map(select(.type=="vless" or .type=="hysteria2"))
     | unique_by(.tag) | map((. + ($catalog[0].nodeEndpoints[.tag]//{})) as $node | $profile[0] as $p |
       ($p.subscriptions|map(select(. as $id|$node.tag|startswith($id+"-")))|max_by(length)) as $source |
       ($p.subscriptions|index($source)) as $rank |
@@ -142,12 +143,11 @@ collect_pool() {
        country_rank:(if $p.preference=="any" then 0 elif ($titles[0]|has($node.tag)|not) then 1
          elif ($ru[0]|index($node.tag))!=null or ($titles[0][$node.tag]|contains("🇷🇺") or contains("Russia") or contains("Россия")) then
          (if $p.preference=="ru" then 0 else 1 end) else (if $p.preference=="non-ru" then 0 else 1 end) end)})
-    | sort_by(.rank,.priority,.country_rank,.node.tag)' "$J/data/config.json" > "$J/pool.json" || fail 'Не удалось собрать кандидатов профиля'
+    | sort_by(.rank,.priority,.country_rank,.node.tag)' "$J/cached.json" > "$J/pool.json" || fail 'Не удалось собрать кандидатов профиля'
   if [ "$(jq -r .allow_reload "$J/settings.json")" = false ]; then
     jq --slurpfile config "$J/data/config.json" 'map(. as $entry|select(any($config[0].outbounds[];.tag==$entry.node.tag and .server==$entry.node.server and .server_port==$entry.node.server_port)))' \
       "$J/pool.json" > "$J/pool.new"; mv "$J/pool.new" "$J/pool.json"
   fi
-  [ "$(jq length "$J/pool.json")" -gt 0 ] || fail 'В выбранном профиле нет кэшированных узлов'
   rm -f "$J/all.nodes" "$J/cached.json"
   jq --argjson total "$(jq length "$J/pool.json")" '.total=$total | .done=0' "$ROOT/job.json" > "$ROOT/job.new"
   mv "$ROOT/job.new" "$ROOT/job.json"
@@ -201,8 +201,16 @@ search_pool() {
   done
   return 1
 }
+check_candidate_cache() {
+  # Source refreshes do not change the catalog or the live config revision.
+  for file in "$J/data/profiles/cache/"*.nodes; do
+    [ -s "$file" ] || continue
+    cmp -s "$file" "$BASE/profiles/cache/${file##*/}" || fail 'Подписки обновились во время поиска; повторите подбор'
+  done
+}
 commit_winner() {
   same_context || fail 'Контекст изменился перед переключением; старый узел сохранён'
+  check_candidate_cache
   winner=$(jq -r .tag "$J/winner.json")
   jq --slurpfile pool "$J/pool.json" '.tag as $tag | .title=([$pool[0][]|select(.node.tag==$tag)|.title][0]//.title)' \
     "$J/winner.json" > "$J/winner.new"; mv "$J/winner.new" "$J/winner.json"
@@ -241,6 +249,7 @@ commit_winner() {
     sing-box check -c "$J/candidate.json" > "$J/config-check.log" 2>&1 || fail 'Новый конфиг отклонён, старый не менялся'
     lock_settings
     same_context || fail 'Контекст изменился перед применением'
+    check_candidate_cache
     cp "$BASE/config.json" "$J/rollback.json"
     cp "$J/candidate.json" "$BASE/config.json.new"
     rollback_required=1

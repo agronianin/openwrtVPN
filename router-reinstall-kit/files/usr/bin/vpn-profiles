@@ -161,9 +161,11 @@ snapshot() (
       {tag,type,server,server_port,title:([$cached[0][]|select(.tag==$node.tag)|.title][0]//$titles[0][.tag]//.tag),
        subscription:([$data[0].subscriptions[]|. as $source|select($node.tag|startswith($source.id+"-"))|.id]|max_by(length)//"loaded")}]' \
     "$CONFIG" > "$TMP/loaded.json"
-  jq --slurpfile loaded "$TMP/loaded.json" --slurpfile data "$DB" '
+  managed=false; [ ! -s "$MANAGED" ] || managed=true
+  # Loaded outbounds describe the running process, not membership in a refreshed subscription.
+  jq --slurpfile loaded "$TMP/loaded.json" --slurpfile data "$DB" --argjson managed "$managed" '
     ($loaded[0]|map({key:.tag,value:.})|from_entries) as $live |
-    .+$loaded[0]|unique_by(.tag)|map(. as $source | . + ($data[0].nodeEndpoints[.tag]//{}) |
+    (if $managed then . else .+$loaded[0] end)|unique_by(.tag)|map(. as $source | . + ($data[0].nodeEndpoints[.tag]//{}) |
       .sourceServer=$source.server | .sourcePort=$source.server_port | .title=($data[0].nodeNames[.tag]//.title) | .endpointPending=($live[.tag]!=null and
       ([.server,.server_port]!=[$live[.tag].server,$live[.tag].server_port])))
   ' "$TMP/nodes.json" > "$TMP/nodes.new"
@@ -182,7 +184,6 @@ snapshot() (
   done
   on=false; running && on=true
   active=$(cat "$ACTIVE" 2>/dev/null || true)
-  managed=false; [ ! -s "$MANAGED" ] || managed=true
   echo null > "$TMP/effective.json"
   echo null > "$TMP/selection.json"
   echo '{}' > "$TMP/selectable.json"
@@ -203,8 +204,11 @@ snapshot() (
       {tag:$tag,type:.proxies[$tag].type,delay_ms:(.proxies[$tag].history[-1].delay // null)} end' \
       "$TMP/api.json" > "$TMP/effective.json" || echo null > "$TMP/effective.json"
   fi
-  jq --slurpfile nodes "$TMP/nodes.json" '. as $node | if .==null then null else
-    .title=([$nodes[0][]|select(.tag==$node.tag)|.title][0] // .tag) end' "$TMP/effective.json" > "$TMP/effective-named.json"
+  # The current connection can outlive its entry in the subscription.
+  jq --slurpfile nodes "$TMP/nodes.json" --slurpfile titles "$TMP/loaded-titles.json" --slurpfile data "$DB" '
+    . as $node | if .==null then null else
+    .title=([$nodes[0][]|select(.tag==$node.tag)|.title][0] // $data[0].nodeNames[.tag] // $titles[0][.tag] // .tag) end' \
+    "$TMP/effective.json" > "$TMP/effective-named.json"
   mv "$TMP/effective-named.json" "$TMP/effective.json"
   jq -n --arg revision "$(revision)" --slurpfile data "$DB" --arg active "$active" --argjson running "$on" \
     --slurpfile nodes "$TMP/nodes.json" --slurpfile rules "$TMP/rules.json" --argjson managed "$managed" \

@@ -152,24 +152,29 @@ case "${1:-targets}" in
     target=$(jq -r .target "$JOB/request.json")
     jq --arg id "$target" '.[]|select(.id==$id)' "$(target_file)" > "$JOB/target.json"
     [ -s "$JOB/target.json" ] || fail 'Unknown test resource'
-    : > "$JOB/all.nodes"; : > "$JOB/all.titles"
-    for file in "$BASE/profiles/cache/"*.nodes; do
-      [ -s "$file" ] || continue
-      cat "$file" >> "$JOB/all.nodes"
-      [ ! -f "${file%.nodes}.titles" ] || cat "${file%.nodes}.titles" >> "$JOB/all.titles"
-    done
-    if [ -s "$BASE/config.json" ]; then
-      sha256sum "$BASE/config.json" | cut -d' ' -f1 > "$JOB/config.sha256"
-      jq '.outbounds//[]|map(select(.type=="vless" or .type=="hysteria2"))' "$BASE/config.json" > "$JOB/loaded.json" \
-        || fail 'Working configuration cannot be read'
-    else echo '[]' > "$JOB/loaded.json"; fi
-    { printf '[\n'; sed '$s/,[[:space:]]*$//' "$JOB/all.nodes"; printf '\n]\n'; } > "$JOB/all.json"
+    managed=false
     if [ -f "$BASE/profiles/catalog.json" ]; then
       cp "$BASE/profiles/catalog.json" "$JOB/catalog.json"
       sha256sum "$JOB/catalog.json" | cut -d' ' -f1 > "$JOB/catalog.sha256"
       jq '.nodeEndpoints//{}' "$JOB/catalog.json" > "$JOB/endpoints.json"
-      rm "$JOB/catalog.json"
+      if jq -e '.subscriptions|type=="array"' "$JOB/catalog.json" >/dev/null; then managed=true; fi
     else echo '{}' > "$JOB/endpoints.json"; fi
+    : > "$JOB/all.nodes"; : > "$JOB/all.titles"
+    for file in "$BASE/profiles/cache/"*.nodes; do
+      [ -s "$file" ] || continue
+      if [ "$managed" = true ]; then
+        jq -e --arg id "$(basename "$file" .nodes)" 'any(.subscriptions[]; .id==$id)' "$JOB/catalog.json" >/dev/null || continue
+      fi
+      cat "$file" >> "$JOB/all.nodes"
+      [ ! -f "${file%.nodes}.titles" ] || cat "${file%.nodes}.titles" >> "$JOB/all.titles"
+    done
+    rm -f "$JOB/catalog.json"
+    if [ -s "$BASE/config.json" ]; then sha256sum "$BASE/config.json" | cut -d' ' -f1 > "$JOB/config.sha256"; fi
+    if [ "$managed" = false ] && [ -s "$BASE/config.json" ]; then
+      jq '.outbounds//[]|map(select(.type=="vless" or .type=="hysteria2"))' "$BASE/config.json" > "$JOB/loaded.json" \
+        || fail 'Working configuration cannot be read'
+    else echo '[]' > "$JOB/loaded.json"; fi
+    { printf '[\n'; sed '$s/,[[:space:]]*$//' "$JOB/all.nodes"; printf '\n]\n'; } > "$JOB/all.json"
     jq --slurpfile endpoints "$JOB/endpoints.json" --slurpfile request "$JOB/request.json" --slurpfile loaded "$JOB/loaded.json" \
       '($loaded[0]+.|unique_by(.tag)) as $all | [$request[0].tags[] as $tag | $all[]|select(.tag==$tag)|. + ($endpoints[0][.tag]//{})]' \
       "$JOB/all.json" > "$JOB/nodes.json"

@@ -38,6 +38,7 @@ if(process.env.TEST_CONTEXT_CHANGE) {
  fs.writeFileSync(file,JSON.stringify(catalog));
 }
 if(process.env.TEST_OFF_DURING_SEARCH) fs.writeFileSync(process.env.VPN_CONNECTION_ROOT+'/off','1');
+if(process.env.TEST_CACHE_CHANGE) fs.writeFileSync(root+'/profiles/cache/src.nodes','');
 if(process.env.TEST_ISOLATED_REJECT) delete results[process.env.TEST_ISOLATED_REJECT];
 console.log(JSON.stringify({id:'test-job',state:'done',total:request.tags.length,done:request.tags.length,results:request.tags.map(tag=>({
  tag,title:tag,type:'vless',passed:results[tag]?.passed??0,attempts:2,ok:results[tag]?.passed===2,latency_ms:results[tag]?.latency??null,http_code:204
@@ -114,9 +115,17 @@ async function finish(fixture) {
 async function start(fixture,kind) {
   const launched=fixture.run(['start',kind]);assert.equal(launched.status,0,launched.stderr);return finish(fixture);
 }
+// Для сценариев смены без рестарта текущий узел должен по-прежнему присутствовать в последней подписке.
+function retainCurrent(fixture) {
+  const config = JSON.parse(fs.readFileSync(path.join(fixture.root, 'config.json')));
+  const current = config.outbounds.find(item => item.tag === 'src-old');
+  fs.appendFileSync(path.join(fixture.root, 'profiles/cache/src.nodes'), JSON.stringify(current) + ',\n');
+}
 // Отдельный тест успешен, но живой VPN не отвечает: откат подтверждён, следующий узел проверяется без рестарта.
 async function testLiveCandidateFallback(exhausted) {
   const f = setup(exhausted ? 'live-no-fallback' : 'live-fallback');
+  // Все три адреса актуальны; проверяем именно откат, а не исключение снятого с публикации узла.
+  retainCurrent(f);
   const config = JSON.parse(fs.readFileSync(path.join(f.root, 'config.json')));
   const tags = ['src-old', 'src-fast', 'src-slow'];
   config.outbounds.find(node => node.tag === 'vpn-out').outbounds = tags;
@@ -170,7 +179,7 @@ async function test() {
   assert.equal(result.job.selected.tag,'src-fast');assert.equal(result.lastCheck.node,'src-fast');
   const newConfig=JSON.parse(fs.readFileSync(path.join(f.root,'config.json')));
   assert.deepEqual(newConfig.route,route);
-  assert.equal(newConfig.outbounds.find(node=>node.tag==='src-old').server,'src-old.example.org');
+  assert.equal(newConfig.outbounds.find(node=>node.tag==='src-old').server,'cache.example.org');
   assert.equal(fs.readFileSync(path.join(f.root,'discarded'),'utf8'),'test-job\n');
   assert.equal(fs.readFileSync(path.join(f.root,'events'),'utf8').split('\n').filter(x=>x==='restart').length,1);
   // Медленный старт API — не отказ узла: ждём готовности и не делаем лишний restart/откат.
@@ -182,11 +191,28 @@ async function test() {
   result=await start(f,'find');assert.equal(result.job.state,'done',JSON.stringify(result));assert.equal(result.job.phase,'not_found');
   assert.equal(fs.readFileSync(path.join(f.root,'config.json'),'utf8'),old);assert.equal(fs.existsSync(path.join(f.root,'events')),false);
   // Без разрешения на новые узлы выбирается проверенный загруженный узел без restart.
-  f=setup('loaded'); f.settings.allow_reload=false;f.save();result=await start(f,'find');
+  f=setup('loaded'); retainCurrent(f); f.settings.allow_reload=false;f.save();result=await start(f,'find');
   assert.equal(result.job.state,'done',JSON.stringify(result));assert.equal(result.job.selected.tag,'src-old');
   assert.ok(!fs.readFileSync(path.join(f.root,'events'),'utf8').includes('restart'));
+  // После обновления старый узел быстрее всех, но его нет в подписке. Не проверяем и не переносим его в новый конфиг.
+  f = setup('retired');
+  f.write('results.json', {'src-old':{passed:2,latency:1}, 'src-fast':{passed:2,latency:80}});
+  result = await start(f, 'find');
+  assert.equal(result.job.selected.tag, 'src-fast');
+  assert.ok(!fs.readFileSync(path.join(f.root, 'tested'), 'utf8').includes('src-old'));
+  const refreshed = JSON.parse(fs.readFileSync(path.join(f.root, 'config.json')));
+  assert.ok(!refreshed.outbounds.some(item => item.tag === 'src-old'));
+  // При запрете перезапуска и полностью сменившемся кэше поиск штатно завершается без изменения работающего выхода.
+  f = setup('no-overlap');
+  f.settings.allow_reload = false;
+  f.save();
+  result = await start(f, 'find');
+  assert.equal(result.job.phase, 'not_found');
+  assert.equal(result.lastCheck.node, 'src-old');
+  assert.ok(!fs.existsSync(path.join(f.root, 'events')));
   // Изменение адреса при том же теге требует загрузить новый outbound перед использованием.
   f=setup('edited-loaded');
+  retainCurrent(f);
   const editedCatalog=JSON.parse(fs.readFileSync(path.join(f.root,'profiles/catalog.json')));
   editedCatalog.nodeEndpoints={'src-old':{server:'new.example.org',server_port:8443}};
   f.write('profiles/catalog.json',editedCatalog);
@@ -220,7 +246,7 @@ async function test() {
   const loadedConfig=JSON.parse(before);
   const selector=loadedConfig.outbounds.find(outbound=>outbound.tag==='vpn-out');
   selector.outbounds.push('src-fast');
-  loadedConfig.outbounds.push({type:'vless',tag:'src-fast',server:'loaded.example.org',server_port:443});
+  loadedConfig.outbounds.push({type:'vless',tag:'src-fast',server:'src-fast.example.org',server_port:443});
   f.write('config.json',loadedConfig);
   f.write('api.json',{proxies:{'vpn-out':{all:selector.outbounds,now:'src-old'},'src-old':{type:'VLESS'},'src-fast':{type:'VLESS'}}});
   result=await start(f,'find');
@@ -234,6 +260,7 @@ async function test() {
   const tested=fs.readFileSync(path.join(f.root,'tested'),'utf8');assert.ok(!tested.includes('src-fast'));
   // Ручной порядок внутри группы важнее страны и задержки, при отказе проверяется следующий узел.
   f=setup('node-priority'); catalog=JSON.parse(fs.readFileSync(path.join(f.root,'profiles/catalog.json')));
+  retainCurrent(f);
   catalog.profiles[0].preference='ru';
   catalog.subscriptions[0].priority=['src-old','src-fast'];
   catalog.nodeNames={'src-fast':'Personal name'};
@@ -243,8 +270,8 @@ async function test() {
   assert.equal(result.job.selected.tag,'src-fast');
   assert.equal(result.job.selected.title,'Personal name');
   assert.deepEqual(fs.readFileSync(path.join(f.root,'tested'),'utf8').trim().split('\n').map(line=>JSON.parse(line)),[['src-old'],['src-fast']]);
-  // Параллельное изменение профиля или выключение VPN отменяет применение уже найденного кандидата.
-  for(const flag of ['TEST_CONTEXT_CHANGE','TEST_OFF_DURING_SEARCH']) {
+  // Смена профиля, списка узлов или выключение VPN во время поиска отменяет применение уже найденного кандидата.
+  for(const flag of ['TEST_CONTEXT_CHANGE','TEST_CACHE_CHANGE','TEST_OFF_DURING_SEARCH']) {
     f=setup(flag);f.env[flag]='1';const initial=fs.readFileSync(path.join(f.root,'config.json'),'utf8');
     result=await start(f,'find');assert.equal(result.job.state,'failed');
     assert.equal(fs.readFileSync(path.join(f.root,'config.json'),'utf8'),initial);
